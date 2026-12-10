@@ -1,0 +1,817 @@
+"""The tutor, driven by a fake Claude Code so the tests run offline."""
+
+import asyncio
+import json
+import stat
+from datetime import date
+from typing import Any, ClassVar
+
+import pytest
+from claude_agent_sdk import (
+    AssistantMessage,
+    PermissionResultAllow,
+    ResultMessage,
+    StreamEvent,
+    SystemMessage,
+    TextBlock,
+    ToolUseBlock,
+)
+from fastapi.testclient import TestClient
+
+from study_app import papers, reviews, tutor_tools
+from study_app import tutor as tutor_module
+from study_app.chats import Chat, ChatStore
+from study_app.config import load_config
+from study_app.server import create_app
+from study_app.tutor import ChatNotFound, Tutor, TutorError
+
+TODAY = date(2026, 12, 10)
+
+
+def stream(text: str) -> list[Any]:
+    return [
+        StreamEvent("u", "s", {"type": "content_block_start", "content_block": {"type": "text"}}),
+        *[
+            StreamEvent("u", "s", {"type": "content_block_delta", "delta": {"text": word}})
+            for word in text.split(" ")
+        ],
+        AssistantMessage([TextBlock(text.replace(" ", ""))], "model"),
+    ]
+
+
+def result(session: str = "session-1", error: str = "") -> ResultMessage:
+    return ResultMessage("success", 1, 1, bool(error), 1, session, result=error or "ok")
+
+
+class FakeClaude:
+    """One chat's Claude Code connection. Each reply plays the next script: messages,
+    ("ask", tool, input) for a permission request, ("tool", name, input) for a study tool,
+    or ("wait",) to wait for Stop."""
+
+    scripts: ClassVar[list[list[Any]]] = []
+    prompts: ClassVar[list[str]] = []
+    options: ClassVar[list[Any]] = []
+    closed: ClassVar[int] = 0
+    results: ClassVar[list[dict[str, Any]]] = []
+
+    def __init__(self, options: Any) -> None:
+        self.opts = options
+        FakeClaude.options.append(options)
+        self.script: list[Any] = []
+        self.stopped = asyncio.Event()
+
+    async def connect(self) -> None:
+        return None
+
+    async def disconnect(self) -> None:
+        FakeClaude.closed += 1
+
+    async def query(self, prompt: str) -> None:
+        FakeClaude.prompts.append(prompt)
+        self.script = FakeClaude.scripts.pop(0)
+        self.stopped = asyncio.Event()
+
+    async def interrupt(self) -> None:
+        self.stopped.set()
+
+    async def receive_response(self):
+        yield SystemMessage("init", {"session_id": "session-1"})
+        for step in self.script:
+            if isinstance(step, tuple) and step[0] == "ask":
+                decision = await self.opts.can_use_tool(step[1], step[2], None)
+                yield SystemMessage(
+                    "decision", {"allowed": isinstance(decision, PermissionResultAllow)}
+                )
+            elif isinstance(step, tuple) and step[0] == "tool":
+                tools = self.opts.mcp_servers[tutor_tools.SERVER]["tools"]
+                FakeClaude.results.append(await tools[step[1]].handler(step[2]))
+            elif isinstance(step, tuple) and step[0] == "wait":
+                await self.stopped.wait()
+                yield result()
+                return
+            else:
+                yield step
+
+
+def fake_server(name: str, tools: list[Any]) -> dict[str, Any]:
+    return {"type": "sdk", "name": name, "tools": {spec.name: spec for spec in tools}}
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    study = tmp_path / "study"
+    (study / ".study-app").mkdir(parents=True)
+    (study / "notes.md").write_text("old\n")
+    (study / "cards.md").write_text("# Deck\n")
+    (tmp_path / "plan.md").write_text("## Plan\n\n- [ ] P1-K1 Attention: heads\n")
+    (study / ".study-app" / "config.toml").write_text(
+        '[deck]\nfile = "cards.md"\n\n[tutor]\n\n'
+        '[[lanes]]\nid = "p"\nname = "Plan"\nfile = "../plan.md"\nread_only = true\n'
+    )
+    FakeClaude.scripts, FakeClaude.prompts, FakeClaude.options = [], [], []
+    FakeClaude.closed, FakeClaude.results = 0, []
+    monkeypatch.setattr(tutor_module, "ClaudeSDKClient", FakeClaude)
+    monkeypatch.setattr(tutor_module.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(tutor_module, "get_session_info", lambda *a, **k: object())
+    monkeypatch.setattr(tutor_module, "_signed_out", lambda: False)
+    monkeypatch.setattr(tutor_module.claude_history, "sync", lambda *a: None)
+    monkeypatch.setattr(tutor_tools, "create_sdk_mcp_server", fake_server)
+    return study
+
+
+def make_tutor(home) -> Tutor:
+    return Tutor(lambda: load_config(home), lambda: TODAY)
+
+
+def saved(home, chat_id: str) -> dict[str, Any]:
+    return json.loads((home / ".study-app" / "chats" / f"{chat_id}.json").read_text())
+
+
+async def finish(tutor: Tutor, chat_id: str, on_change=None):
+    chat = None
+    async for chat in tutor.follow(chat_id):
+        if on_change is not None:
+            for part in chat.messages[-1]["parts"]:
+                if part["kind"] == "change" and part["state"] == "waiting":
+                    tutor.answer(chat_id, part["id"], on_change)
+    return chat
+
+
+async def test_streams_a_reply_and_saves_the_chat(home):
+    FakeClaude.scripts = [[*stream("Hello there"), result()]]
+    tutor = make_tutor(home)
+    chat = tutor.start("Where am I?")
+    chat = await finish(tutor, chat.id)
+    reply = chat.messages[-1]
+    assert reply["state"] == "done"
+    assert reply["parts"] == [{"kind": "text", "text": "Hellothere"}]
+    assert chat.session == "session-1"
+    assert "<study_snapshot>" in FakeClaude.prompts[0]
+    assert "Next: P1-K1 Attention (heads). File:" in FakeClaude.prompts[0]
+    path = home / ".study-app" / "chats" / f"{chat.id}.json"
+    assert json.loads(path.read_text())["messages"][0]["text"] == "Where am I?"
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+
+
+async def test_keeps_the_connection_and_sends_the_snapshot_only_when_it_changes(home):
+    FakeClaude.scripts = [[result()], [result()], [result()]]
+    tutor = make_tutor(home)
+    chat = tutor.start("one")
+    await finish(tutor, chat.id)
+    tutor.send(chat.id, "/wrap")
+    await finish(tutor, chat.id)
+    assert len(FakeClaude.options) == 1
+    assert FakeClaude.prompts[1] == "The learner wrote:\n\n/wrap"
+    (home.parent / "plan.md").write_text("## Plan\n\n- [x] P1-K1 Attention: heads\n")
+    tutor.send(chat.id, "three")
+    await finish(tutor, chat.id)
+    assert "<study_snapshot>" in FakeClaude.prompts[2]
+    assert len(FakeClaude.options) == 1
+    await tutor.close()
+    assert FakeClaude.closed == 1
+
+
+async def test_resumes_the_session_after_a_restart(home):
+    FakeClaude.scripts = [[result()], [result()]]
+    first = make_tutor(home)
+    chat = first.start("one")
+    await finish(first, chat.id)
+    await first.close()
+    again = make_tutor(home)
+    again.send(chat.id, "two")
+    await finish(again, chat.id)
+    assert FakeClaude.options[1].resume == "session-1"
+    assert FakeClaude.prompts[1] == "two"
+
+
+async def test_reconnects_when_the_settings_change(home):
+    FakeClaude.scripts = [[result()], [result()]]
+    tutor = make_tutor(home)
+    chat = tutor.start("one")
+    await finish(tutor, chat.id)
+    config = home / ".study-app" / "config.toml"
+    config.write_text(config.read_text().replace("[tutor]\n", '[tutor]\nmodel = "opus"\n'))
+    tutor.send(chat.id, "two")
+    await finish(tutor, chat.id)
+    assert (len(FakeClaude.options), FakeClaude.closed) == (2, 1)
+    assert (FakeClaude.options[1].model, FakeClaude.options[1].resume) == ("opus", "session-1")
+
+
+async def test_carries_on_when_claude_code_lost_the_session(home, monkeypatch):
+    FakeClaude.scripts = [[*stream("Answer one"), result()], [result()]]
+    first = make_tutor(home)
+    chat = first.start("Question one")
+    await finish(first, chat.id)
+    await first.close()
+    monkeypatch.setattr(tutor_module, "get_session_info", lambda *a, **k: None)
+    again = make_tutor(home)
+    again.send(chat.id, "Question two")
+    await finish(again, chat.id)
+    assert FakeClaude.options[1].resume is None
+    assert "Learner: Question one\n\nTutor: Answerone" in FakeClaude.prompts[1]
+
+
+@pytest.mark.parametrize("allow", [True, False])
+async def test_waits_for_the_learner_before_changing_a_file(home, allow):
+    edit = {"file_path": "notes.md", "old_string": "old", "new_string": "new"}
+    FakeClaude.scripts = [
+        [AssistantMessage([ToolUseBlock("t", "Edit", edit)], "m"), ("ask", "Edit", edit), result()]
+    ]
+    tutor = make_tutor(home)
+    chat = tutor.start("Fix my notes")
+    chat = await finish(tutor, chat.id, on_change=allow)
+    change = chat.messages[-1]["parts"][0]
+    assert change["file"] == "notes.md"
+    assert change["state"] == ("allowed" if allow else "declined")
+    assert {"kind": "added", "text": "new"} in change["diff"]
+
+
+async def test_never_asks_about_files_outside_the_shared_folders(home):
+    FakeClaude.scripts = [[("ask", "Write", {"file_path": "/etc/hosts", "content": "x"}), result()]]
+    tutor = make_tutor(home)
+    chat = await finish(tutor, tutor.start("Break things").id)
+    assert all(part["kind"] != "change" for part in chat.messages[-1]["parts"])
+
+
+async def test_the_gate_runs_before_every_tool(home):
+    FakeClaude.scripts = [[("wait",)]]
+    tutor = make_tutor(home)
+    chat = tutor.start("hi")
+    await asyncio.sleep(0.05)
+    gate = FakeClaude.options[0].hooks["PreToolUse"][0].hooks[0]
+    blocked = await gate({"tool_name": "Bash", "tool_input": {"command": "rm -rf ~"}}, None, None)
+    assert blocked["hookSpecificOutput"]["permissionDecision"] == "deny"
+    edit = {"tool_name": "Edit", "tool_input": {"file_path": "notes.md"}}
+    assert (await gate(edit, None, None))["hookSpecificOutput"]["permissionDecision"] == "ask"
+    tool = {"tool_name": "mcp__study__add_cards", "tool_input": {}}
+    assert (await gate(tool, None, None))["hookSpecificOutput"]["permissionDecision"] == "allow"
+    locked = {"tool_name": "Write", "tool_input": {"file_path": ".study-app/config.toml"}}
+    assert (await gate(locked, None, None))["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert FakeClaude.options[0].setting_sources == ["project"]
+    assert FakeClaude.options[0].cwd == home
+    assert "own instructions" not in FakeClaude.options[0].system_prompt
+    await tutor.stop(chat.id)
+    after = await gate(edit, None, None)
+    assert after["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+async def test_the_learners_instructions_are_added(home):
+    config = home / ".study-app" / "config.toml"
+    config.write_text(
+        config.read_text().replace("[tutor]\n", '[tutor]\ninstructions = "No em dashes."\n')
+    )
+    FakeClaude.scripts = [[result()]]
+    tutor = make_tutor(home)
+    await finish(tutor, tutor.start("hi").id)
+    assert FakeClaude.options[0].system_prompt.endswith("No em dashes.\n")
+
+
+async def test_stop_ends_the_reply_and_declines_waiting_changes(home):
+    write = {"file_path": "new.md", "content": "x"}
+    FakeClaude.scripts = [[*stream("Thinking about it"), ("ask", "Write", write), ("wait",)]]
+    tutor = make_tutor(home)
+    chat = tutor.start("Long one")
+    async for current in tutor.follow(chat.id):
+        parts = current.messages[-1]["parts"]
+        if parts and parts[-1]["kind"] == "change" and parts[-1]["state"] == "waiting":
+            await tutor.stop(chat.id)
+    reply = current.messages[-1]
+    assert reply["state"] == "stopped"
+    assert reply["parts"][-1]["state"] == "declined"
+    assert not (home / "new.md").exists()
+
+
+async def test_one_reply_at_a_time(home):
+    FakeClaude.scripts = [[("wait",)]]
+    tutor = make_tutor(home)
+    chat = tutor.start("First")
+    with pytest.raises(TutorError):
+        tutor.send(chat.id, "Second")
+    await tutor.stop(chat.id)
+
+
+async def test_explains_failures(home, monkeypatch):
+    FakeClaude.scripts = [[result(error="Credit balance is too low")]]
+    tutor = make_tutor(home)
+    chat = await finish(tutor, tutor.start("hi").id)
+    assert chat.messages[-1]["state"] == "failed"
+    assert chat.messages[-1]["error"] == "Credit balance is too low"
+
+    monkeypatch.setattr(tutor_module, "_signed_out", lambda: True)
+    FakeClaude.scripts = [[result(error="401")]]
+    chat = await finish(tutor, tutor.send(chat.id, "again").id)
+    assert "claude auth login" in chat.messages[-1]["error"]
+
+    FakeClaude.scripts = [
+        [
+            AssistantMessage([TextBlock("Not logged in")], "m", error="authentication_failed"),
+            result(error="x"),
+        ]
+    ]
+    monkeypatch.setattr(tutor_module, "_signed_out", lambda: False)
+    chat = await finish(tutor, tutor.send(chat.id, "last").id)
+    assert "claude auth login" in chat.messages[-1]["error"]
+    assert chat.messages[-1]["parts"] == []
+
+
+async def test_explains_a_missing_claude_code(home, monkeypatch):
+    monkeypatch.setattr(tutor_module.shutil, "which", lambda name: None)
+    tutor = make_tutor(home)
+    chat = await finish(tutor, tutor.start("hi").id)
+    assert "isn't installed" in chat.messages[-1]["error"]
+    assert FakeClaude.options == []
+
+
+def test_a_reply_cut_off_by_a_restart_shows_as_stopped(home):
+    chats = home / ".study-app" / "chats"
+    chats.mkdir()
+    chat_id = "0" * 32
+    running = {"role": "tutor", "state": "running", "parts": [], "error": ""}
+    record = {"id": chat_id, "title": "t", "updated": "2026-12-10T10:00:00+05:30"}
+    (chats / f"{chat_id}.json").write_text(json.dumps(record | {"messages": [running]}))
+    assert make_tutor(home).chat(chat_id).messages[-1]["state"] == "stopped"
+
+
+def test_chat_api(home):
+    FakeClaude.scripts = [[*stream("Hi"), result()]]
+    client = TestClient(
+        create_app(home, today=lambda: TODAY),
+        base_url="http://127.0.0.1",
+        headers={"X-Study-App": "1"},
+    )
+    with client:
+        assert client.post("/api/chats", json={"text": "  "}).status_code == 422
+        chat = client.post("/api/chats", json={"text": "Hello tutor"}).json()
+        with client.stream("GET", f"/api/chats/{chat['id']}/live") as live:
+            frames = [
+                json.loads(line[6:]) for line in live.iter_lines() if line.startswith("data: ")
+            ]
+        assert frames[-1]["messages"][-1]["state"] == "done"
+        assert client.get("/api/chats").json()[0]["title"] == "Hello tutor"
+        missing = client.post(f"/api/chats/{chat['id']}/changes/nope", json={"allow": True})
+        assert missing.status_code == 409
+        assert client.get("/api/chats/../config").status_code == 404
+        assert client.get("/api/chats/" + "0" * 32).status_code == 404
+        assert client.delete(f"/api/chats/{chat['id']}").json() == {"ok": True}
+        assert client.get(f"/api/chats/{chat['id']}").status_code == 404
+
+
+CARD = {
+    "track": "nlp",
+    "topic": "attention",
+    "question": "Why scale by root d?",
+    "answer": "To keep softmax from saturating.",
+}
+
+
+async def test_cards_the_tutor_adds_show_in_the_chat_and_can_be_removed(home):
+    two = {"cards": [CARD, CARD | {"topic": "heads"}]}
+    FakeClaude.scripts = [[("tool", "add_cards", two), result()]]
+    tutor = make_tutor(home)
+    chat = await finish(tutor, tutor.start("Teach me attention").id)
+    part = chat.messages[-1]["parts"][0]
+    assert part["kind"] == "cards"
+    assert [card["id"] for card in part["cards"]] == ["C0001", "C0002"]
+    assert "Added C0001, C0002" in FakeClaude.results[0]["content"][0]["text"]
+    deck = (home / "cards.md").read_text()
+    assert "### C0001 | nlp | attention" in deck
+    assert "Box: 1 | Due: 2026-12-11" in deck
+    chat = tutor.remove_card(chat.id, "C0001")
+    assert "C0001" not in (home / "cards.md").read_text()
+    assert "C0002" in (home / "cards.md").read_text()
+    assert saved(home, chat.id)["messages"][-1]["parts"][0]["cards"][0]["removed"] is True
+    with pytest.raises(TutorError):
+        tutor.remove_card(chat.id, "C0001")
+
+
+async def test_deck_problems_are_explained_to_the_tutor(home):
+    (home / "cards.md").unlink()
+    FakeClaude.scripts = [[("tool", "add_cards", {"cards": [CARD]}), result()]]
+    tutor = make_tutor(home)
+    chat = await finish(tutor, tutor.start("card this").id)
+    assert FakeClaude.results[0]["is_error"] is True
+    assert "cards.md" in FakeClaude.results[0]["content"][0]["text"]
+    assert chat.messages[-1]["parts"] == []
+
+
+async def test_cards_go_after_a_broken_card_without_touching_it(home):
+    broken = "# Deck\n\n### C7 | x | y\nQ: no answer yet\n"
+    (home / "cards.md").write_text(broken)
+    FakeClaude.scripts = [[("tool", "add_cards", {"cards": [CARD]}), result()]]
+    tutor = make_tutor(home)
+    await finish(tutor, tutor.start("card this").id)
+    deck = (home / "cards.md").read_text()
+    assert deck.startswith(broken)
+    assert "### C8 | nlp | attention" in deck
+
+
+BRIEF = "Covered the KV cache. Forgot that both K and V are stored. Unsure how GQA shrinks it."
+
+
+async def test_the_tutor_can_set_up_a_mock_interview(home):
+    mock = {"type": "concept", "focus": "attention", "minutes": 30, "brief": BRIEF}
+    FakeClaude.scripts = [[("tool", "create_mock", mock), result()]]
+    tutor = make_tutor(home)
+    chat = await finish(tutor, tutor.start("Interview me on attention later").id)
+    part = chat.messages[-1]["parts"][0]
+    assert (part["kind"], part["state"], part["minutes"]) == ("mock", "ready", 30)
+    created = tutor.chat(part["id"])
+    assert created.kind == "mock"
+    assert created.meta["from"] == chat.id
+    assert created.meta["brief"] == BRIEF
+    assert created.messages == []
+    assert "start it now from its card" in FakeClaude.results[0]["content"][0]["text"]
+
+
+async def test_the_interviewer_gets_the_tutors_brief_but_the_candidate_does_not(home):
+    FakeClaude.scripts = [[*stream("First question"), result()]]
+    tutor = make_tutor(home)
+    briefed = tutor.create_mock("concept", "KV cache", 15, source="abc", brief=f"  {BRIEF}  ")
+    plain = tutor.create_mock("concept", "KV cache", 15)
+    assert "brief" not in plain.meta
+    await finish(tutor, tutor.send(briefed.id, "I'm ready. Let's start.").id)
+    system = FakeClaude.options[0].system_prompt
+    assert f"<tutor_brief>\n{BRIEF}\n</tutor_brief>" in system
+    assert "never mention\nthe session or the brief" in system
+    assert BRIEF not in FakeClaude.prompts[0]  # the brief is not part of the conversation
+    assert "<tutor_brief>" not in tutor_module.system_prompt(load_config(home), plain)
+
+
+async def test_a_long_brief_or_focus_is_cut_short(home):
+    mock = make_tutor(home).create_mock("concept", "y" * 500, 15, brief="x" * 10_000)
+    assert len(mock.meta["brief"]) == tutor_module._BRIEF_LIMIT
+    assert mock.meta["focus"] == "y" * 200
+
+
+def _scored(home, title: str, score: int, finished: str, source: str = "") -> Chat:
+    mock = make_tutor(home).create_mock("coding", title, 30, source=source)
+    fixes = ["State the complexity first.", "Test the empty input"]
+    mock.meta |= {"state": "done", "finished": finished, "score": score, "fixes": fixes}
+    ChatStore(home / ".study-app" / "chats").save(mock)
+    return mock
+
+
+async def test_the_snapshot_lists_recent_mock_scores_and_their_fixes(home):
+    FakeClaude.scripts = [[result()], [result()]]
+    tutor = make_tutor(home)
+    chat = tutor.start("hello")
+    await finish(tutor, chat.id)
+    assert "Recent mock interviews" not in FakeClaude.prompts[0]
+    for day in range(1, 5):
+        source = chat.id if day == 4 else ""
+        _scored(home, f"Arrays {day}", day + 4, f"2026-12-0{day}T10:00:00+05:30", source)
+    tutor.create_mock("concept", "Not done yet", 15)
+    await finish(tutor, tutor.send(chat.id, "how did it go?").id)
+    prompt = FakeClaude.prompts[1]
+    assert "Recent mock interviews, newest first:" in prompt
+    newest = (
+        '- 2026-12-04, Coding interview on "Arrays 4", set up in this chat: 8/10. '
+        "To fix: State the complexity first; Test the empty input."
+    )
+    assert newest in prompt
+    assert '"Arrays 2"' in prompt
+    assert '"Arrays 1"' not in prompt  # only the last three
+    assert "Not done yet" not in prompt
+    assert prompt.count("set up in this chat") == 1
+
+
+def test_a_mock_card_shows_where_its_interview_is_now(home):
+    FakeClaude.scripts = [
+        [
+            (
+                "tool",
+                "create_mock",
+                {"type": "concept", "focus": "KV", "minutes": 15, "brief": BRIEF},
+            )
+        ],
+        [*stream("First question"), result()],
+    ]
+    FakeClaude.scripts[0].append(result())
+    client = TestClient(
+        create_app(home, today=lambda: TODAY),
+        base_url="http://127.0.0.1",
+        headers={"X-Study-App": "1"},
+    )
+    with client:
+        chat = client.post("/api/chats", json={"text": "Mock me on this"}).json()
+        with client.stream("GET", f"/api/chats/{chat['id']}/live") as live:
+            list(live.iter_lines())
+
+        def card():
+            view = client.get(f"/api/chats/{chat['id']}").json()
+            return view["messages"][-1]["parts"][0]
+
+        assert (card()["state"], card()["title"]) == ("ready", "KV")
+        mock_id = card()["id"]
+        mock = client.get(f"/api/chats/{mock_id}").json()
+        assert mock["source"] == {"id": chat["id"], "title": "Mock me on this", "briefed": True}
+        assert "brief" not in mock["meta"]  # what the interviewer will probe stays hidden
+        client.post(f"/api/mocks/{mock_id}/start")
+        with client.stream("GET", f"/api/chats/{mock_id}/live") as live:
+            list(live.iter_lines())
+        assert card()["state"] == "running"
+        store = ChatStore(home / ".study-app" / "chats")
+        done = store.load(mock_id)
+        done.meta |= {"state": "done", "score": 7}
+        store.save(done)
+        assert (card()["state"], card()["score"]) == ("done", 7)
+        saved_card = saved(home, chat["id"])["messages"][-1]["parts"][0]
+        assert saved_card["state"] == "ready"  # the chat file keeps the card as it was made
+        assert client.delete(f"/api/chats/{mock_id}").status_code == 200
+        assert card()["state"] == "deleted"
+        plain = client.post("/api/mocks", json={"type": "coding", "minutes": 15}).json()
+        assert plain["source"] is None
+        orphan = make_tutor(home).create_mock("coding", "", 15, source=chat["id"], brief=BRIEF)
+        assert client.get(f"/api/chats/{orphan.id}").json()["source"]["id"] == chat["id"]
+        assert client.delete(f"/api/chats/{chat['id']}").status_code == 200
+        assert client.get(f"/api/chats/{orphan.id}").json()["source"] is None
+
+
+async def test_a_mock_interview_runs_on_a_clock_and_ends_with_a_scorecard(home):
+    score = {"score": 6, "summary": "Solid.", "strengths": ["Clear"], "fixes": ["Pace"]}
+    FakeClaude.scripts = [
+        [*stream("First question"), result()],
+        [("tool", "finish_mock", score), result()],
+    ]
+    tutor = make_tutor(home)
+    mock = tutor.create_mock("concept", "attention", 30)
+    assert mock.meta["state"] == "ready"
+    await finish(tutor, tutor.send(mock.id, "I'm ready. Let's start.").id)
+    running = tutor.chat(mock.id)
+    assert running.meta["state"] == "running"
+    assert running.meta["started"]
+    assert "<interview_clock>0 of 30 minutes used</interview_clock>" in FakeClaude.prompts[0]
+    options = FakeClaude.options[0]
+    assert set(options.mcp_servers["study"]["tools"]) == {"add_cards", "finish_mock"}
+    assert "interview" in options.system_prompt.lower()
+    voice = {"seconds": 75.0, "wpm": 140, "fillers": 3}
+    done = await finish(tutor, tutor.send(mock.id, "My answer", voice).id)
+    assert done.messages[-2]["voice"] == voice
+    spoken = "(Spoken answer: 1 min 15 s, 140 words a minute, 3 filler words.)"
+    assert spoken in FakeClaude.prompts[1]
+    assert (done.meta["state"], done.meta["score"]) == ("done", 6)
+    assert done.messages[-1]["parts"][-1]["kind"] == "scorecard"
+    with pytest.raises(TutorError):
+        tutor.send(mock.id, "one more")
+    with pytest.raises(TutorError):
+        tutor.create_mock("trivia", "", 30)
+
+
+async def test_imported_chats_stay_read_only_and_can_be_continued(home):
+    imported = Chat.new("Planning my week", kind="imported")
+    answer = {"kind": "text", "text": "Do arrays first."}
+    imported.messages = [
+        {"role": "learner", "text": "Plan my week", "at": "2026-12-01T10:00:00+05:30"},
+        {"role": "tutor", "state": "done", "error": "", "parts": [answer]},
+    ]
+    ChatStore(home / ".study-app" / "chats").save(imported)
+    FakeClaude.scripts = [[result()]]
+    tutor = make_tutor(home)
+    with pytest.raises(TutorError):
+        tutor.send(imported.id, "more")
+    chat = tutor.start("Let's continue", meta={"continues": imported.id})
+    assert chat.title == "Planning my week"
+    await finish(tutor, chat.id)
+    earlier = "<earlier_conversation>\nLearner: Plan my week\n\nTutor: Do arrays first."
+    assert earlier in FakeClaude.prompts[0]
+    await tutor.delete(imported.id)
+    assert saved(home, imported.id)["meta"]["deleted"] is True
+    assert [listed.id for listed in tutor.chats()] == [chat.id]
+    with pytest.raises(ChatNotFound):
+        tutor.chat(imported.id)
+
+
+async def test_a_paper_chat_starts_with_the_paper(home):
+    FakeClaude.scripts = [[result()], [result()]]
+    tutor = make_tutor(home)
+    meta = {"paper": "attention-2017", "title": "Attention Is All You Need"}
+    chat = tutor.start("Walk me through this paper.", kind="paper", meta=meta)
+    await finish(tutor, chat.id)
+    assert chat.title == "Attention Is All You Need"
+    assert "<paper>\nSlug: attention-2017" in FakeClaude.prompts[0]
+    assert {"show_figure", "show_page"} <= set(FakeClaude.options[0].mcp_servers["study"]["tools"])
+    await finish(tutor, tutor.send(chat.id, "next").id)
+    assert "<paper>" not in FakeClaude.prompts[1]
+
+
+async def test_a_chat_that_starts_with_hi_is_named_after_what_follows(home):
+    FakeClaude.scripts = [[result()], [result()], [result()]]
+    tutor = make_tutor(home)
+    chat = tutor.start("hi")
+    await finish(tutor, chat.id)
+    tutor.send(chat.id, "Explain the KV cache and why it speeds up decoding")
+    await finish(tutor, chat.id)
+    assert tutor.chat(chat.id).title == "Explain the KV cache and why it speeds up decoding"
+    tutor.send(chat.id, "Now something else entirely")
+    await finish(tutor, chat.id)
+    assert tutor.chat(chat.id).title == "Explain the KV cache and why it speeds up decoding"
+
+
+async def test_a_paper_only_a_browser_can_get_goes_through_the_papers_page(home, monkeypatch):
+    def refuse(url: str, **_: Any) -> bytes:
+        raise papers.PaperError(papers._status_message("OpenReview", 403), status=403)
+
+    monkeypatch.setattr(papers, "_http_get", refuse)
+    link = "https://openreview.net/forum?id=YicbFdNTTy"
+    FakeClaude.scripts = [[("tool", "add_paper", {"source": link}), result()]]
+    tutor = make_tutor(home)
+    await finish(tutor, tutor.start(f"Read {link} with me").id)
+    reply = FakeClaude.results[0]
+    assert reply["is_error"] is True
+    text = reply["content"][0]["text"]
+    assert "would not let Study App download this (error 403)" in text
+    assert (
+        "[Open it on Papers](/papers?link=https%3A%2F%2Fopenreview.net%2Fforum%3Fid%3DYicbFdNTTy)"
+        in text
+    )
+
+
+DECK = """# Deck
+
+### C1 | nlp | attention scaling
+Q: Why divide by sqrt(d_k)?
+A: To keep the dot products from growing with d_k, so softmax doesn't saturate.
+Box: 1 | Due: 2026-12-11
+
+### C2 | nlp | kv cache
+Q: What does the KV cache store?
+A: Each layer's keys and values for every earlier token.
+Box: 1 | Due: 2026-12-11
+
+### C3 | math | svd
+Q: What are the singular values of A?
+A: The square roots of the eigenvalues of A^T A.
+Box: 2 | Due: 2026-12-12
+"""
+
+
+def _log(home, *entries):
+    lines = []
+    for card, result, day, answer in entries:
+        entry = {"at": f"2026-{day}T10:00:00+05:30", "card": card, "track": "nlp", "result": result}
+        lines.append(json.dumps(entry | ({"answer": answer} if answer else {})))
+    lines.insert(3, "not json")
+    (home / ".study-app" / "reviews.jsonl").write_text("\n".join(lines) + "\n")
+
+
+def test_misses_are_the_cards_still_missed_most_missed_first(home):
+    _log(
+        home,
+        ("C1", "missed", "12-01", "to normalize"),
+        ("C1", "missed", "12-05", "for numerical reasons"),
+        ("C2", "missed", "12-06", "the queries"),
+        ("C2", "right", "12-07", ""),  # got it since, so no longer a miss
+        ("C3", "missed", "12-08", "eigenvalues"),
+        ("C3", "undo", "12-08", ""),  # that rating was taken back
+        ("C4", "missed", "11-01", ""),
+    )
+    config = load_config(home)
+    found = reviews.misses(config)
+    assert [(miss["card"], miss["times"], miss["answer"]) for miss in found] == [
+        ("C1", 2, "for numerical reasons"),
+        ("C4", 1, ""),
+    ]
+    assert [miss["card"] for miss in reviews.misses(config, date(2026, 11, 20))] == ["C1"]
+    (home / ".study-app" / "reviews.jsonl").unlink()
+    assert reviews.misses(config) == []
+
+
+async def test_the_tutor_knows_the_cards_missed_lately(home):
+    (home / "cards.md").write_text(DECK)
+    _log(
+        home,
+        ("C1", "missed", "12-01", "to normalize"),
+        ("C1", "missed", "12-09", "x" * 300),
+        ("C2", "missed", "12-09", ""),
+        ("C9", "missed", "12-09", "gone"),  # no longer in the deck
+        ("C3", "missed", "10-01", "long ago"),
+    )
+    FakeClaude.scripts = [[result()]]
+    tutor = make_tutor(home)
+    await finish(tutor, tutor.start("What should I work on?").id)
+    prompt = FakeClaude.prompts[0]
+    assert "Review cards missed lately, most missed first:" in prompt
+    first = (
+        '- C1 (nlp, attention scaling), missed 2 times: "Why divide by sqrt(d_k)?" '
+        'Last answer: "' + "x" * 157 + '..."'
+    )
+    assert first in prompt
+    assert (
+        '- C2 (nlp, kv cache), missed once: "What does the KV cache store?" '
+        "Last answer: nothing written" in prompt
+    )
+    assert "C9" not in prompt and "long ago" not in prompt
+
+
+async def test_a_chat_from_review_starts_with_the_missed_cards(home):
+    (home / "cards.md").write_text(DECK)
+    _log(home, ("C2", "missed", "12-10", "the queries"))
+    FakeClaude.scripts = [[result()], [result()]]
+    client = TestClient(
+        create_app(home, today=lambda: TODAY),
+        base_url="http://127.0.0.1",
+        headers={"X-Study-App": "1"},
+    )
+    with client:
+        text = "Let's go over the 2 cards I just missed: kv cache and svd."
+        cards = ["C2", "C3", "C2", "C404"]
+        chat = client.post("/api/chats", json={"text": text, "cards": cards}).json()
+        with client.stream("GET", f"/api/chats/{chat['id']}/live") as live:
+            list(live.iter_lines())
+        assert saved(home, chat["id"])["meta"]["cards"] == ["C2", "C3", "C404"]
+        too_many = {"text": "go", "cards": [f"C{n}" for n in range(51)]}
+        assert client.post("/api/chats", json=too_many).status_code == 422
+        client.post(f"/api/chats/{chat['id']}/messages", json={"text": "next"})
+        with client.stream("GET", f"/api/chats/{chat['id']}/live") as live:
+            list(live.iter_lines())
+    block = FakeClaude.prompts[0].split("<missed_cards>\n")[1].split("\n</missed_cards>")[0]
+    assert block == (
+        "C2 | nlp | kv cache\nQ: What does the KV cache store?\n"
+        "A: Each layer's keys and values for every earlier token.\nTheir answer: the queries\n\n"
+        "C3 | math | svd\nQ: What are the singular values of A?\n"
+        "A: The square roots of the eigenvalues of A^T A.\nTheir answer: (nothing written)"
+    )
+    assert FakeClaude.prompts[0].endswith(text)
+    assert "<missed_cards>" not in FakeClaude.prompts[1]
+
+
+def _with_profile(home, journal=True):
+    config = (home / ".study-app" / "config.toml").read_text()
+    config = config.replace(
+        "[tutor]\n",
+        '[tutor]\nabout_me = ["me.md", "notes/pace.md", "missing.md"]\n\n'
+        '[activity]\njournal = "journal"\n',
+    )
+    (home / ".study-app" / "config.toml").write_text(config)
+    (home / "me.md").write_text("# Me\n\nResearch-level NLP. Weak on statistics.\n")
+    (home / "notes").mkdir()
+    front = "---\nname: pace\nmetadata:\n  type: feedback\n---\n\n"
+    (home / "notes" / "pace.md").write_text(front + "State the plan up front.\n")
+    if journal:
+        (home / "journal").mkdir()
+        (home / "journal" / "2026-12-01-old.md").write_text("Old session.\n")
+        (home / "journal" / "2026-12-08-kv.md").write_text("Covered the KV cache. Next: GQA.\n")
+        (home / "journal" / "notes.md").write_text("Not a session.\n")
+
+
+def test_the_learner_profile_gathers_their_own_notes_and_last_session(home):
+    _with_profile(home)
+    profile = tutor_module.learner_profile(load_config(home))
+    assert profile == (
+        "### me.md\n# Me\n\nResearch-level NLP. Weak on statistics.\n\n"
+        "### notes/pace.md\nState the plan up front.\n\n"
+        "### Last session: journal/2026-12-08-kv.md\nCovered the KV cache. Next: GQA."
+    )
+    (home / "me.md").write_text("x" * 9_000)
+    assert "x" * 8_000 + "\n(cut short)" in tutor_module.learner_profile(load_config(home))
+
+
+def test_no_notes_means_no_profile(home):
+    assert tutor_module.learner_profile(load_config(home)) == ""
+
+
+async def test_the_profile_is_sent_once_and_again_when_it_changes(home, monkeypatch):
+    _with_profile(home, journal=False)
+    FakeClaude.scripts = [[result()], [result()], [result()], [result()]]
+    tutor = make_tutor(home)
+    chat = tutor.start("hello")
+    await finish(tutor, chat.id)
+    first = FakeClaude.prompts[0]
+    assert first.index("<learner_profile>\n### me.md") < first.index("<study_snapshot>")
+    await finish(tutor, tutor.send(chat.id, "next").id)
+    assert "<learner_profile>" not in FakeClaude.prompts[1]
+    (home / "me.md").write_text("Now confident with statistics.\n")
+    await finish(tutor, tutor.send(chat.id, "and now").id)
+    assert "Now confident with statistics." in FakeClaude.prompts[2]
+    # A session Claude Code no longer has starts over, so it needs the profile again.
+    monkeypatch.setattr(tutor_module, "get_session_info", lambda *a, **k: None)
+    await tutor.close()
+    await finish(tutor, tutor.send(chat.id, "back again").id)
+    assert "<learner_profile>" in FakeClaude.prompts[3]
+
+
+async def test_a_scorecard_carries_a_strong_answer(home):
+    score = {
+        "score": 4,
+        "summary": "Short.",
+        "strengths": [],
+        "fixes": ["Shapes first"],
+        "better_answer": "  Q = XW_Q, then softmax(QK^T / sqrt(d_k)) V.  ",
+    }
+    FakeClaude.scripts = [[("tool", "finish_mock", score), result()]]
+    tutor = make_tutor(home)
+    mock = tutor.create_mock("concept", "attention", 15)
+    done = await finish(tutor, tutor.send(mock.id, "I'm ready. Let's start.").id)
+    card = done.messages[-1]["parts"][-1]
+    assert card["better_answer"] == "Q = XW_Q, then softmax(QK^T / sqrt(d_k)) V."
+    # Text that arrives JSON-encoded twice is decoded once more, so its math stays intact.
+    twice = {**score, "better_answer": json.dumps('Scale by $\\sqrt{d_k}$, "always".')}
+    FakeClaude.scripts = [[("tool", "finish_mock", twice), result()]]
+    again = tutor.create_mock("concept", "attention", 15)
+    done = await finish(tutor, tutor.send(again.id, "I'm ready. Let's start.").id)
+    assert done.messages[-1]["parts"][-1]["better_answer"] == 'Scale by $\\sqrt{d_k}$, "always".'
+    assert tutor_tools._text('"not JSON \\q"') == '"not JSON \\q"'
+    assert tutor_tools._text('"quoted" and "more"') == '"quoted" and "more"'
+    schema = FakeClaude.options[0].mcp_servers["study"]["tools"]["finish_mock"].input_schema
+    assert "better_answer" in schema["required"]

@@ -1,0 +1,308 @@
+"""The app's own actions, offered to the tutor as tools: review cards, mock interviews, papers."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import urllib.parse
+from collections.abc import Awaitable, Callable
+from datetime import date
+from typing import Any, Protocol
+
+from claude_agent_sdk import McpSdkServerConfig, SdkMcpTool, create_sdk_mcp_server, tool
+
+from . import papers, reviews
+from .chats import Chat, now
+from .config import Config
+from .files import StudyFileError
+from .tutor_prompt import MOCK_TYPES, PAPER_GUIDE
+
+SERVER = "study"
+PREFIX = f"mcp__{SERVER}__"
+MOCK_MINUTES = (15, 30, 45, 60)
+
+
+class Host(Protocol):
+    """What the tools need from the chat they run in."""
+
+    config: Config
+    chat: Chat
+
+    def show(self, part: dict[str, Any]) -> None: ...
+
+    def new_mock(self, kind: str, focus: str, minutes: int, brief: str) -> Chat: ...
+
+    def finish_mock(self, result: dict[str, Any]) -> None: ...
+
+    def today(self) -> date: ...
+
+
+def tool_names(kind: str) -> list[str]:
+    return [PREFIX + name for name in _NAMES[kind == "mock"]]
+
+
+def server(host: Callable[[], Host], kind: str) -> McpSdkServerConfig:
+    """The tools for one chat. ``host`` gives the reply that is running when a tool is called."""
+    tools = {spec.name: spec for spec in _tools(host)}
+    return create_sdk_mcp_server(SERVER, tools=[tools[name] for name in _NAMES[kind == "mock"]])
+
+
+_NAMES = {
+    False: ["add_cards", "create_mock", "add_paper", "show_figure", "show_page"],
+    True: ["add_cards", "finish_mock"],
+}
+
+_CARD = {
+    "type": "object",
+    "properties": {
+        "track": {"type": "string", "description": "Short subject name, such as nlp, math or dsa."},
+        "topic": {"type": "string", "description": "A few words naming the idea."},
+        "question": {
+            "type": "string",
+            "description": "One clear question with one answer, that takes recall and thought "
+            "(why, how, when, compare). Write math as $...$.",
+        },
+        "answer": {
+            "type": "string",
+            "description": "The answer in one to three sentences. Write math as $...$.",
+        },
+    },
+    "required": ["track", "topic", "question", "answer"],
+}
+
+_REGION = {
+    "top": {"type": "number", "minimum": 0, "maximum": 1, "description": "Fraction of the page."},
+    "bottom": {"type": "number", "minimum": 0, "maximum": 1},
+    "left": {"type": "number", "minimum": 0, "maximum": 1},
+    "right": {"type": "number", "minimum": 0, "maximum": 1},
+}
+
+
+def _tools(host: Callable[[], Host]) -> list[SdkMcpTool[Any]]:
+    @tool(
+        "add_cards",
+        "Add review cards to the learner's deck. They show in the chat, where the learner can "
+        "remove any. First review is tomorrow.",
+        {
+            "type": "object",
+            "properties": {
+                "cards": {"type": "array", "items": _CARD, "minItems": 1, "maxItems": 5}
+            },
+            "required": ["cards"],
+        },
+    )
+    async def add_cards(args: dict[str, Any]) -> dict[str, Any]:
+        current = host()
+        added = await asyncio.to_thread(reviews.add, current.config, args["cards"], current.today())
+        cards = [card | {"removed": False} for card in added]
+        current.show({"kind": "cards", "at": now(), "cards": cards})
+        ids = ", ".join(card["id"] for card in added)
+        return _reply(f"Added {ids}. The learner sees them in the chat and can remove any.")
+
+    @tool(
+        "create_mock",
+        "Set up a mock interview for the learner to start when ready. Types: "
+        + "; ".join(f"{key}: {name}" for key, (name, _) in MOCK_TYPES.items())
+        + ".",
+        {
+            "type": "object",
+            "properties": {
+                "type": {"type": "string", "enum": list(MOCK_TYPES)},
+                "focus": {"type": "string", "description": "What to test, in a few words."},
+                "minutes": {"type": "integer", "enum": list(MOCK_MINUTES)},
+                "brief": {
+                    "type": "string",
+                    "description": "For the interviewer, who never sees this chat: what the "
+                    "learner covered here, what they got right, where they were shaky or wrong, "
+                    "and what to probe. A few short lines.",
+                },
+            },
+            "required": ["type", "focus", "minutes", "brief"],
+        },
+    )
+    async def create_mock(args: dict[str, Any]) -> dict[str, Any]:
+        current = host()
+        mock = current.new_mock(
+            args["type"], _text(args["focus"]), int(args["minutes"]), _text(args.get("brief", ""))
+        )
+        current.show(
+            {"kind": "mock", "id": mock.id, "title": mock.title, **_mock_fields(mock.meta)}
+        )
+        return _reply(
+            "Set up. The learner can start it now from its card in this chat, or later from "
+            "Today. Reply in a line or two, and leave the questions to the interviewer."
+        )
+
+    @tool(
+        "add_paper",
+        "Save a paper to the learner's library from an arXiv or OpenReview link, or a PDF link, "
+        "and get its text file and list of figures.",
+        {"source": str},
+    )
+    async def add_paper(args: dict[str, Any]) -> dict[str, Any]:
+        current = host()
+        try:
+            meta = await asyncio.to_thread(
+                papers.add_paper, current.config.papers.folder, args["source"]
+            )
+        except papers.PaperError as exc:
+            if not exc.save_from:
+                raise
+            page = "/papers?" + urllib.parse.urlencode({"link": args["source"]})
+            return _reply(
+                f"{exc}\nThe Papers page walks the learner through it: open the PDF, save it, "
+                f"upload it. Give them this link, written exactly so: [Open it on Papers]({page}). "
+                "Once it is uploaded, the paper is in their library and you can read it together.",
+                error=True,
+            )
+        current.show(_paper_part(meta))
+        return _reply(_paper_brief(current.config, meta) + "\n\n" + PAPER_GUIDE)
+
+    @tool(
+        "show_figure",
+        "Show the learner a real figure or table from a saved paper, by its label.",
+        {
+            "type": "object",
+            "properties": {
+                "paper": {"type": "string", "description": "The paper's slug from add_paper."},
+                "label": {"type": "string", "description": 'Such as "Figure 2" or "Table 1".'},
+            },
+            "required": ["paper", "label"],
+        },
+    )
+    async def show_figure(args: dict[str, Any]) -> dict[str, Any]:
+        current = host()
+        folder = current.config.papers.folder
+        found = await asyncio.to_thread(papers.figure, folder, args["paper"], args["label"])
+        current.show({"kind": "figure", "paper": args["paper"], "label": args["label"], **found})
+        return _reply(f"Shown: {args['label']} (page {found['page']}).")
+
+    @tool(
+        "show_page",
+        "Show the learner part of a page from a saved paper. The region is given as fractions "
+        "of the page; it is widened to whole lines.",
+        {
+            "type": "object",
+            "properties": {
+                "paper": {"type": "string"},
+                "page": {"type": "integer", "minimum": 1},
+                **_REGION,
+                "caption": {"type": "string", "description": "What the learner is looking at."},
+            },
+            "required": ["paper", "page"],
+        },
+    )
+    async def show_page(args: dict[str, Any]) -> dict[str, Any]:
+        current = host()
+        meta = papers.get_paper(current.config.papers.folder, args["paper"])
+        if meta is None:
+            return _reply(f"No saved paper called {args['paper']}.", error=True)
+        page = int(args["page"])
+        if not 1 <= page <= meta["pages"]:
+            return _reply(f"The paper has pages 1 to {meta['pages']}.", error=True)
+        region = {key: float(args.get(key, default)) for key, default in _FULL_PAGE.items()}
+        if region["top"] >= region["bottom"] or region["left"] >= region["right"]:
+            return _reply(
+                "The region is empty: top must be above bottom, left of right.", error=True
+            )
+        caption = args.get("caption", "")
+        current.show(
+            {"kind": "figure", "paper": args["paper"], "label": f"Page {page}", "page": page}
+            | region
+            | {"caption": caption}
+        )
+        return _reply(f"Shown: page {page}.")
+
+    @tool(
+        "finish_mock",
+        "End the mock interview with the scorecard. Write math as $...$ and code as `code`.",
+        {
+            "type": "object",
+            "properties": {
+                "score": {"type": "integer", "minimum": 0, "maximum": 10},
+                "summary": {"type": "string", "description": "Two sentences."},
+                "strengths": {"type": "array", "items": {"type": "string"}, "maxItems": 3},
+                "fixes": {"type": "array", "items": {"type": "string"}, "maxItems": 3},
+                "better_answer": {
+                    "type": "string",
+                    "description": "For the weakest moment: what a strong answer would have said.",
+                },
+            },
+            "required": ["score", "summary", "strengths", "fixes", "better_answer"],
+        },
+    )
+    async def finish_mock(args: dict[str, Any]) -> dict[str, Any]:
+        result = {
+            "score": int(args["score"]),
+            "summary": _text(args["summary"]),
+            "strengths": [_text(text) for text in args["strengths"]],
+            "fixes": [_text(text) for text in args["fixes"]],
+            "better_answer": _text(args.get("better_answer", "")),
+        }
+        host().finish_mock(result)
+        return _reply("Scorecard saved and shown to the learner.")
+
+    return [_safe(spec) for spec in (add_cards, create_mock, add_paper, show_figure, show_page)] + [
+        _safe(finish_mock)
+    ]
+
+
+_FULL_PAGE = {"top": 0.0, "bottom": 1.0, "left": 0.0, "right": 1.0}
+
+
+def _safe(spec: SdkMcpTool[Any]) -> SdkMcpTool[Any]:
+    """Turn the app's own errors into a message the tutor can act on."""
+    handler: Callable[[Any], Awaitable[dict[str, Any]]] = spec.handler
+
+    async def run(args: Any) -> dict[str, Any]:
+        try:
+            return await handler(args)
+        except (StudyFileError, reviews.ReviewConflict, papers.PaperError) as exc:
+            return _reply(str(exc), error=True)
+
+    spec.handler = run
+    return spec
+
+
+def _text(value: Any) -> str:
+    """A text argument, trimmed. Claude sometimes sends a text field JSON-encoded a second time
+    (in quotes, with every backslash doubled), which would show the learner broken math."""
+    text = str(value).strip()
+    if len(text) >= 2 and text[0] == text[-1] == '"':
+        try:
+            decoded = json.loads(text)
+        except json.JSONDecodeError:
+            return text
+        if isinstance(decoded, str):
+            return decoded.strip()
+    return text
+
+
+def _reply(text: str, error: bool = False) -> dict[str, Any]:
+    return {"content": [{"type": "text", "text": text}], "is_error": error}
+
+
+def _mock_fields(meta: dict[str, Any]) -> dict[str, Any]:
+    return {key: meta.get(key) for key in ("type", "focus", "minutes", "state")}
+
+
+def _paper_part(meta: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "kind": "paper",
+        "slug": meta["slug"],
+        "title": meta["title"],
+        "authors": meta["authors"][:6],
+        "published": meta["published"],
+        "pages": meta["pages"],
+    }
+
+
+def _paper_brief(config: Config, meta: dict[str, Any]) -> str:
+    text_file = config.papers.folder / meta["slug"] / "paper.md"
+    figures = ", ".join(f"{f['label']} (p. {f['page']})" for f in meta.get("figures", []))
+    return (
+        f"Saved {meta['title']} as {meta['slug']}, {meta['pages']} pages.\n"
+        f"Its text, with page markers: {text_file}\n"
+        f"The PDF, for looking at pages: {text_file.with_name('paper.pdf')}\n"
+        f"Figures and tables: {figures or 'none found'}."
+    )

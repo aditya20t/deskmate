@@ -1,0 +1,353 @@
+"""Public competitive programming stats from LeetCode, Codeforces and AtCoder.
+
+Everything comes from public profiles, without a login. Each platform is cached on its own.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import urllib.error
+import urllib.request
+from collections import Counter
+from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from typing import Any, NamedTuple
+from urllib.parse import quote, urlencode
+
+from .files import StudyFileError, write_text
+
+PLATFORMS = ("leetcode", "codeforces", "atcoder")
+
+_USER_AGENT = "study-app"
+_TIMEOUT_SECONDS = 20
+_DAYS = 365
+_RECENT_LIMIT = 10
+_CODEFORCES_GYM_START = 100_000  # Gym contests are numbered above every regular contest.
+_ATCODER_COLORS = (
+    (2800, "red"),
+    (2400, "orange"),
+    (2000, "yellow"),
+    (1600, "blue"),
+    (1200, "cyan"),
+    (800, "green"),
+    (400, "brown"),
+    (0, "gray"),
+)
+_LEETCODE_QUERY = """
+query profile($username: String!) {
+  matchedUser(username: $username) {
+    submitStatsGlobal { acSubmissionNum { difficulty count } }
+    userCalendar { submissionCalendar }
+  }
+  userContestRanking(username: $username) { rating attendedContestsCount topPercentage }
+  userContestRankingHistory(username: $username) { attended rating contest { title startTime } }
+  recentAcSubmissionList(username: $username, limit: 20) { title titleSlug timestamp }
+}
+"""
+
+
+class _StatsError(Exception):
+    """A failed fetch, already explained in plain words."""
+
+
+class _Site(NamedTuple):
+    name: str
+    profile_url: str  # "{}" marks the handle
+    daily_kind: str
+    fetch: Callable[[str], dict[str, Any]]
+
+
+def coding_stats(
+    handles: dict[str, str],
+    cache_dir: Path,
+    *,
+    refresh: bool = False,
+    max_age: timedelta = timedelta(hours=1),
+) -> list[dict[str, Any]]:
+    """Return one entry per known platform in ``handles``, in the same order.
+
+    Platforms are fetched in parallel. A cached entry younger than ``max_age`` is reused
+    unless ``refresh`` is set; a failed fetch falls back to the cached entry, marked stale.
+    """
+    wanted = [
+        (platform, handle)
+        for platform, raw in handles.items()
+        if platform in PLATFORMS and (handle := raw.strip())
+    ]
+    if not wanted:
+        return []
+    cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with ThreadPoolExecutor(max_workers=len(wanted)) as pool:
+        futures = [
+            pool.submit(_platform_stats, platform, handle, cache_dir, refresh, max_age)
+            for platform, handle in wanted
+        ]
+        return [future.result() for future in futures]
+
+
+def _platform_stats(
+    platform: str, handle: str, cache_dir: Path, refresh: bool, max_age: timedelta
+) -> dict[str, Any]:
+    site = _SITES[platform]
+    path = cache_dir / f"{platform}-{quote(handle, safe='')}.json"
+    cached = _read_cache(path)
+    if cached and not refresh and _age(cached) < max_age:
+        return cached
+    try:
+        entry = _entry(platform, handle, **site.fetch(handle))
+    except Exception as exc:  # One platform failing must never hide the others.
+        error = _explain(site.name, exc)
+        if cached:
+            return {**cached, "stale": True, "error": error}
+        return _entry(platform, handle, ok=False, error=error)
+    with contextlib.suppress(StudyFileError):  # The cache only saves time.
+        write_text(path, json.dumps(entry))
+    return entry
+
+
+def _entry(platform: str, handle: str, **fields: Any) -> dict[str, Any]:
+    """Return a complete entry with no stats, updated with ``fields``."""
+    site = _SITES[platform]
+    return {
+        "platform": platform,
+        "handle": handle,
+        "url": _profile_url(platform, handle),
+        "ok": True,
+        "stale": False,
+        "error": "",
+        "fetchedAt": _now().isoformat(timespec="seconds"),
+        "solved": None,
+        "breakdown": {},
+        "rating": None,
+        "maxRating": None,
+        "rank": None,
+        "contests": 0,
+        "ratingHistory": [],
+        "daily": {},
+        "dailyKind": site.daily_kind,
+        "recent": [],
+        **fields,
+    }
+
+
+def _explain(site: str, exc: Exception) -> str:
+    """Put a failed fetch in plain words."""
+    if isinstance(exc, _StatsError):
+        return str(exc)
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"{site} returned an error (HTTP {exc.code}). Try again later."
+    reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+    if isinstance(reason, TimeoutError):
+        return f"{site} took too long to answer. Try again later."
+    if isinstance(exc, OSError):
+        return f"Couldn't reach {site}. Check your connection."
+    return f"Couldn't read the reply from {site}. Its site may have changed."
+
+
+def _read_cache(path: Path) -> dict[str, Any] | None:
+    """Return the cached entry, or None when it is missing or damaged."""
+    try:
+        entry = json.loads(path.read_text(encoding="utf-8"))
+        _age(entry)  # The caller relies on a readable fetchedAt.
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return entry
+
+
+def _age(entry: dict[str, Any]) -> timedelta:
+    return _now() - datetime.fromisoformat(entry["fetchedAt"])
+
+
+def _leetcode(handle: str) -> dict[str, Any]:
+    payload = {"query": _LEETCODE_QUERY, "variables": {"username": handle}}
+    referer = {"Referer": _profile_url("leetcode", handle)}
+    data = json.loads(_http("https://leetcode.com/graphql", payload, referer))["data"]
+    user = data["matchedUser"]
+    if user is None:
+        raise _StatsError(f"LeetCode has no user called {handle}.")
+    solved = {
+        row["difficulty"]: row["count"] for row in user["submitStatsGlobal"]["acSubmissionNum"]
+    }
+    ranking = data["userContestRanking"] or {}
+    contests = [row for row in data["userContestRankingHistory"] or [] if row["attended"]]
+    calendar = json.loads(user["userCalendar"]["submissionCalendar"])
+    top = ranking.get("topPercentage")
+    return {
+        "solved": solved["All"],
+        "breakdown": {level: solved.get(level, 0) for level in ("Easy", "Medium", "Hard")},
+        "rating": round(ranking["rating"]) if ranking else None,
+        "maxRating": max((round(row["rating"]) for row in contests), default=None),
+        "rank": None if top is None else f"Top {top:g}%",
+        "contests": ranking.get("attendedContestsCount", 0),
+        "ratingHistory": [
+            {
+                "date": _local_day(row["contest"]["startTime"]),
+                "rating": round(row["rating"]),
+                "contest": row["contest"]["title"],
+            }
+            for row in contests
+        ],
+        # LeetCode counts submissions per UTC day, so its days cannot be moved to local time.
+        "daily": _last_year((_utc_day(int(day)), count) for day, count in calendar.items()),
+        "recent": _recent(
+            (
+                int(row["timestamp"]),
+                row["title"],
+                f"https://leetcode.com/problems/{row['titleSlug']}/",
+            )
+            for row in data["recentAcSubmissionList"] or []
+        ),
+    }
+
+
+def _codeforces(handle: str) -> dict[str, Any]:
+    info = _codeforces_api("user.info", handle)[0]
+    contests = _codeforces_api("user.rating", handle)
+    solves = [
+        (submission["creationTimeSeconds"], *_codeforces_problem(submission["problem"]))
+        for submission in _codeforces_api("user.status", handle)
+        if submission.get("verdict") == "OK"
+    ]
+    return {
+        "solved": len({url for _, _, url in solves}),
+        "rating": info.get("rating"),
+        "maxRating": info.get("maxRating"),
+        "rank": info.get("rank"),
+        "contests": len(contests),
+        "ratingHistory": [
+            {
+                "date": _local_day(row["ratingUpdateTimeSeconds"]),
+                "rating": row["newRating"],
+                "contest": row["contestName"],
+            }
+            for row in contests
+        ],
+        "daily": _last_year((_local_day(when), 1) for when, _, _ in solves),
+        "recent": _recent(solves),
+    }
+
+
+def _codeforces_api(method: str, handle: str) -> Any:
+    """Return the result of a Codeforces API method about one user."""
+    # user.info takes a list of handles; the other methods take one.
+    query = urlencode({"handles" if method == "user.info" else "handle": handle})
+    try:
+        reply = json.loads(_http(f"https://codeforces.com/api/{method}?{query}"))
+    except urllib.error.HTTPError as exc:
+        if exc.code != 400:
+            raise
+        reply = json.load(exc)  # Codeforces explains a refusal, such as a missing user, in JSON.
+    if reply["status"] != "OK":
+        comment = reply.get("comment", "")
+        if comment.endswith("not found"):
+            raise _StatsError(f"Codeforces has no user called {handle}.")
+        raise _StatsError(f"Codeforces refused the request: {comment}")
+    return reply["result"]
+
+
+def _codeforces_problem(problem: dict[str, Any]) -> tuple[str, str]:
+    """Return a problem's title, such as "1800A - Is It a Cat?", and its page."""
+    contest, index, name = problem.get("contestId"), problem["index"], problem["name"]
+    if contest is None:  # Archive problems, such as acmsguru, belong to no contest.
+        archive = problem["problemsetName"]
+        return f"{index} - {name}", (
+            f"https://codeforces.com/problemsets/{archive}/problem/99999/{index}"
+        )
+    section = "gym" if contest > _CODEFORCES_GYM_START else "contest"
+    return f"{contest}{index} - {name}", (
+        f"https://codeforces.com/{section}/{contest}/problem/{index}"
+    )
+
+
+def _atcoder(handle: str) -> dict[str, Any]:
+    profile = _profile_url("atcoder", handle)
+    history = json.loads(_http(f"{profile}/history/json"))
+    if not history:
+        # A new account has no history either; only a missing user's profile page is a 404.
+        try:
+            _http(profile)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                raise _StatsError(f"AtCoder has no user called {handle}.") from None
+            raise
+    rated = [row for row in history if row["IsRated"]]
+    days = [_local_day(datetime.fromisoformat(row["EndTime"]).timestamp()) for row in rated]
+    rating = rated[-1]["NewRating"] if rated else None
+    return {
+        "rating": rating,
+        "maxRating": max((row["NewRating"] for row in rated), default=None),
+        "rank": None if rating is None else _atcoder_color(rating),
+        "contests": len(rated),
+        "ratingHistory": [
+            {
+                "date": day,
+                "rating": row["NewRating"],
+                "contest": row["ContestNameEn"] or row["ContestName"],
+            }
+            for day, row in zip(days, rated, strict=True)
+        ],
+        "daily": _last_year((day, 1) for day in days),
+    }
+
+
+def _atcoder_color(rating: int) -> str:
+    """Return the color AtCoder shows for a rating, its counterpart of a rank."""
+    return next(color for floor, color in _ATCODER_COLORS if rating >= floor)
+
+
+def _http(
+    url: str, payload: dict[str, Any] | None = None, headers: dict[str, str] | None = None
+) -> bytes:
+    """Return the body of a GET, or of a POST of ``payload`` as JSON. Raises on HTTP errors."""
+    request_headers = {"User-Agent": _USER_AGENT, **(headers or {})}
+    data = None
+    if payload is not None:
+        data = json.dumps(payload).encode()
+        request_headers["Content-Type"] = "application/json"
+    request = urllib.request.Request(url, data=data, headers=request_headers)
+    with urllib.request.urlopen(request, timeout=_TIMEOUT_SECONDS) as response:
+        return response.read()
+
+
+def _profile_url(platform: str, handle: str) -> str:
+    return _SITES[platform].profile_url.format(quote(handle, safe=""))
+
+
+def _last_year(days: Iterable[tuple[str, int]]) -> dict[str, int]:
+    """Total ``(day, count)`` pairs per day over the last year, oldest day first."""
+    since = (date.today() - timedelta(days=_DAYS - 1)).isoformat()
+    totals: Counter[str] = Counter()
+    for day, count in days:
+        if day >= since:
+            totals[day] += count
+    return dict(sorted(totals.items()))
+
+
+def _recent(solves: Iterable[tuple[float, str, str]]) -> list[dict[str, str]]:
+    """Return the newest ``(time, title, url)`` solves, one per problem, newest first."""
+    latest: dict[str, dict[str, str]] = {}
+    for when, title, url in sorted(solves, reverse=True):
+        latest.setdefault(url, {"title": title, "url": url, "date": _local_day(when)})
+    return list(latest.values())[:_RECENT_LIMIT]
+
+
+def _local_day(timestamp: float) -> str:
+    return datetime.fromtimestamp(timestamp).date().isoformat()
+
+
+def _utc_day(timestamp: float) -> str:
+    return datetime.fromtimestamp(timestamp, UTC).date().isoformat()
+
+
+def _now() -> datetime:
+    return datetime.now().astimezone()
+
+
+_SITES = {
+    "leetcode": _Site("LeetCode", "https://leetcode.com/u/{}/", "submissions", _leetcode),
+    "codeforces": _Site("Codeforces", "https://codeforces.com/profile/{}", "accepted", _codeforces),
+    "atcoder": _Site("AtCoder", "https://atcoder.jp/users/{}", "contests", _atcoder),
+}

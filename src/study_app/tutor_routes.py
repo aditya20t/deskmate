@@ -1,0 +1,197 @@
+"""The web API for chats and mock interviews."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import AsyncIterator, Callable
+from typing import Annotated, Any, Literal, TypeVar
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field, StringConstraints
+
+from . import reviews
+from .chats import Chat
+from .live import Streams
+from .tutor import END_MOCK, ChatNotFound, Tutor, TutorError
+from .tutor_tools import MOCK_MINUTES
+
+T = TypeVar("T")
+Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50_000)]
+
+
+class Voice(BaseModel):
+    seconds: float = Field(ge=0, le=3600)
+    wpm: int = Field(ge=0, le=1000)
+    fillers: int = Field(ge=0, le=10_000)
+
+
+CardId = Annotated[str, StringConstraints(min_length=1, max_length=40)]
+
+
+class NewChat(BaseModel):
+    text: Text
+    continues: str = ""  # an imported chat to carry on from
+    cards: list[CardId] = Field(default=[], max_length=50)  # just missed in Review, to go over
+
+
+class NewMessage(BaseModel):
+    text: Text
+    voice: Voice | None = None
+
+
+class Answer(BaseModel):
+    allow: bool
+
+
+class NewMock(BaseModel):
+    type: Literal["concept", "coding", "design", "research"]
+    focus: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ""
+    minutes: int
+
+
+def tutor_router(tutor: Tutor, streams: Streams) -> APIRouter:
+    router = APIRouter(prefix="/api")
+
+    @router.get("/chats")
+    async def list_chats() -> list[dict[str, Any]]:
+        chats = await asyncio.to_thread(tutor.chats)
+        return [_summary(chat) for chat in chats]
+
+    @router.post("/chats")
+    async def start_chat(message: NewChat) -> dict[str, Any]:
+        meta = {}
+        if message.continues:
+            _find(tutor, message.continues)
+            meta["continues"] = message.continues
+        if message.cards:
+            meta["cards"] = list(dict.fromkeys(message.cards))
+        return _view(tutor, _act(lambda: tutor.start(message.text, meta=meta)))
+
+    @router.get("/chats/{chat_id}")
+    async def get_chat(chat_id: str) -> dict[str, Any]:
+        return _view(tutor, _find(tutor, chat_id))
+
+    @router.post("/chats/{chat_id}/messages")
+    async def send_message(chat_id: str, message: NewMessage) -> dict[str, Any]:
+        voice = message.voice.model_dump() if message.voice else None
+        return _view(tutor, _act(lambda: tutor.send(chat_id, message.text, voice)))
+
+    @router.get("/chats/{chat_id}/live")
+    async def follow_chat(chat_id: str) -> StreamingResponse:
+        _find(tutor, chat_id)
+
+        async def events() -> AsyncIterator[str]:
+            async for chat in tutor.follow(chat_id):
+                yield f"data: {json.dumps(_view(tutor, chat), ensure_ascii=False)}\n\n"
+
+        return streams.respond(events())
+
+    @router.post("/chats/{chat_id}/changes/{change_id}")
+    async def answer_change(chat_id: str, change_id: str, answer: Answer) -> dict[str, bool]:
+        _act(lambda: tutor.answer(chat_id, change_id, answer.allow))
+        return {"ok": True}
+
+    @router.post("/chats/{chat_id}/cards/{card_id}/remove")
+    async def remove_card(chat_id: str, card_id: str) -> dict[str, Any]:
+        try:
+            return _view(tutor, _act(lambda: tutor.remove_card(chat_id, card_id)))
+        except reviews.ReviewConflict as exc:
+            raise HTTPException(409, str(exc)) from None
+
+    @router.post("/chats/{chat_id}/stop")
+    async def stop_reply(chat_id: str) -> dict[str, bool]:
+        await tutor.stop(chat_id)
+        return {"ok": True}
+
+    @router.delete("/chats/{chat_id}")
+    async def delete_chat(chat_id: str) -> dict[str, bool]:
+        await tutor.delete(chat_id)
+        return {"ok": True}
+
+    @router.post("/mocks")
+    async def create_mock(mock: NewMock) -> dict[str, Any]:
+        if mock.minutes not in MOCK_MINUTES:
+            raise HTTPException(422, "Choose 15, 30, 45 or 60 minutes.")
+        return _view(tutor, _act(lambda: tutor.create_mock(mock.type, mock.focus, mock.minutes)))
+
+    @router.post("/mocks/{chat_id}/start")
+    async def start_mock(chat_id: str) -> dict[str, Any]:
+        chat = _find(tutor, chat_id)
+        if chat.kind != "mock" or chat.meta.get("state") != "ready":
+            raise HTTPException(409, "This interview has already started.")
+        return _view(tutor, _act(lambda: tutor.send(chat_id, "I'm ready. Let's start.")))
+
+    @router.post("/mocks/{chat_id}/end")
+    async def end_mock(chat_id: str) -> dict[str, Any]:
+        chat = _find(tutor, chat_id)
+        if chat.kind != "mock" or chat.meta.get("state") != "running":
+            raise HTTPException(409, "This interview isn't running.")
+        return _view(tutor, _act(lambda: tutor.send(chat_id, END_MOCK)))
+
+    return router
+
+
+def _find(tutor: Tutor, chat_id: str) -> Chat:
+    try:
+        return tutor.chat(chat_id)
+    except ChatNotFound:
+        raise HTTPException(404, "That chat no longer exists.") from None
+
+
+def _act(action: Callable[[], T]) -> T:
+    try:
+        return action()
+    except ChatNotFound:
+        raise HTTPException(404, "That chat no longer exists.") from None
+    except TutorError as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
+def _summary(chat: Chat) -> dict[str, Any]:
+    return {
+        "id": chat.id,
+        "title": chat.title,
+        "updated": chat.updated,
+        "kind": chat.kind,
+        "meta": _public(chat.meta),
+    }
+
+
+def _view(tutor: Tutor, chat: Chat) -> dict[str, Any]:
+    """The chat as the page shows it, with what it links to as it is now."""
+    view = _summary(chat) | {"readOnly": chat.read_only, "messages": _linked(tutor, chat)}
+    if chat.kind == "mock":
+        source = tutor.find(str(chat.meta.get("from") or ""))
+        briefed = bool(chat.meta.get("brief"))  # the brief itself stays with the interviewer
+        view["source"] = (
+            {"id": source.id, "title": source.title, "briefed": briefed} if source else None
+        )
+    return view
+
+
+def _linked(tutor: Tutor, chat: Chat) -> list[dict[str, Any]]:
+    """The messages, with each mock interview card showing where that interview is now:
+    a card made when it was set up would otherwise say "ready" for ever."""
+    messages = []
+    for message in chat.messages:
+        parts = message.get("parts")
+        if parts and any(part["kind"] == "mock" for part in parts):
+            message = message | {"parts": [_mock_now(tutor, part) for part in parts]}
+        messages.append(message)
+    return messages
+
+
+def _mock_now(tutor: Tutor, part: dict[str, Any]) -> dict[str, Any]:
+    if part["kind"] != "mock":
+        return part
+    mock = tutor.find(part["id"])
+    if mock is None:
+        return part | {"state": "deleted"}
+    return part | {"state": mock.meta.get("state", "ready"), "score": mock.meta.get("score")}
+
+
+def _public(meta: dict[str, Any]) -> dict[str, Any]:
+    keys = ("type", "focus", "minutes", "state", "started", "finished", "score", "paper", "title")
+    return {key: meta[key] for key in keys if key in meta}

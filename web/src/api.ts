@@ -1,0 +1,368 @@
+export interface Resource {
+  title: string;
+  url: string;
+  by: string;
+  minutes: number | null;
+  note: string;
+}
+
+export interface PlanItem {
+  key: string;
+  code: string;
+  title: string;
+  detail: string;
+  modules: string[];
+  watch: Resource[];
+  read: Resource[];
+}
+
+export interface Lane {
+  id: string;
+  name: string;
+  readOnly: boolean;
+  note: string;
+  problem: string;
+  done: number;
+  total: number;
+  group: { name: string; done: number; total: number } | null;
+  next: PlanItem | null;
+}
+
+export type MockType = "concept" | "coding" | "design" | "research";
+
+export interface MockMeta {
+  type?: MockType;
+  focus?: string;
+  minutes?: number;
+  state?: "ready" | "running" | "done";
+  started?: string;
+  finished?: string;
+  score?: number;
+  paper?: string;
+  title?: string;
+}
+
+export interface TodayData {
+  date: string;
+  folder: string;
+  phase: { name: string; daysLeft: number } | null;
+  reviews: {
+    due: number;
+    total: number;
+    oldestDays: number;
+    nextDue: string | null;
+    problems: string[];
+  };
+  lanes: Lane[];
+  mocks: ({ id: string; title: string } & MockMeta)[];
+  newCards: number;
+}
+
+export interface ReviewCard {
+  id: string;
+  track: string;
+  topic: string;
+  question: string;
+  answer: string;
+  schedule: string;
+  ifMissed: number;
+  ifRight: number | null;
+}
+
+export interface ReviewData {
+  cards: ReviewCard[];
+  due: number;
+  nextDue: string | null;
+}
+
+export interface Verdict {
+  verdict: "right" | "partly" | "wrong";
+  feedback: string;
+}
+
+export interface Account {
+  id: string;
+  name: string;
+  state: "ready" | "signed_out" | "missing" | "unknown";
+  command: string;
+  url: string;
+}
+
+export interface AddedCard {
+  id: string;
+  track: string;
+  topic: string;
+  question: string;
+  answer: string;
+  removed: boolean;
+}
+
+export interface Figure {
+  paper: string;
+  label: string;
+  page: number;
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+  caption: string;
+}
+
+export interface Scorecard {
+  score: number;
+  summary: string;
+  strengths: string[];
+  fixes: string[];
+  /** What a strong answer would have said at the weakest moment (older scorecards have none). */
+  better_answer?: string;
+}
+
+export type ReplyPart =
+  | { kind: "text" | "step"; text: string }
+  | {
+      kind: "change";
+      id: string;
+      file: string;
+      isNew: boolean;
+      diff: { kind: "added" | "removed" | "same" | "gap"; text: string }[];
+      state: "waiting" | "allowed" | "declined";
+    }
+  | { kind: "cards"; cards: AddedCard[] }
+  | MockPart
+  | {
+      kind: "paper";
+      slug: string;
+      title: string;
+      authors: string[];
+      published: string;
+      pages: number;
+    }
+  | ({ kind: "figure" } & Figure)
+  | ({ kind: "scorecard" } & Scorecard);
+
+/** A mock interview set up in a chat, with where that interview is now. */
+export type MockPart = { kind: "mock"; id: string; title: string } & Omit<MockMeta, "state"> & {
+    state?: MockMeta["state"] | "deleted";
+  };
+
+export interface TutorReply {
+  role: "tutor";
+  state: "running" | "done" | "stopped" | "failed";
+  parts: ReplyPart[];
+  error: string;
+}
+
+export interface Delivery {
+  seconds: number;
+  wpm: number;
+  fillers: number;
+}
+
+export type ChatMessage =
+  { role: "learner"; text: string; at?: string; voice?: Delivery } | TutorReply;
+
+export type ChatKind = "chat" | "mock" | "paper" | "imported";
+
+export interface ChatSummary {
+  id: string;
+  title: string;
+  updated: string;
+  kind: ChatKind;
+  meta: MockMeta;
+}
+
+export interface Chat extends ChatSummary {
+  readOnly: boolean;
+  messages: ChatMessage[];
+  /** For a mock interview, the chat that set it up, and whether it left the interviewer a brief. */
+  source?: { id: string; title: string; briefed: boolean } | null;
+}
+
+export interface Transcript extends Delivery {
+  text: string;
+  words: number;
+}
+
+export interface Paper {
+  slug: string;
+  kind: string;
+  title: string;
+  authors: string[];
+  published: string;
+  venue: string;
+  abstract: string;
+  pageUrl: string;
+  added: string;
+  pages: number;
+  figures: number;
+  chat: string | null;
+}
+
+export interface FoundPaper {
+  id: string;
+  title: string;
+  authors: string[];
+  published: string;
+  summary: string;
+  pageUrl: string;
+  pdfUrl: string;
+  upvotes?: number;
+}
+
+export interface ActivityDay {
+  date: string;
+  reviews: number;
+  tutor: number;
+  mocks: number;
+  notes: number;
+  [log: string]: number | string;
+}
+
+export interface ProgressData {
+  today: string;
+  days: ActivityDay[];
+  logs: string[];
+  reviews: {
+    cards: number;
+    boxes: { box: string; count: number }[];
+    due: number;
+    right30: number;
+    missed30: number;
+  };
+  mocks: { id: string; title: string; type: MockType; date: string; score: number | null }[];
+  lanes: { name: string; done: number; total: number }[];
+}
+
+export interface CodingProfile {
+  platform: "leetcode" | "codeforces" | "atcoder";
+  handle: string;
+  url: string;
+  ok: boolean;
+  stale: boolean;
+  error: string;
+  fetchedAt: string;
+  solved: number | null;
+  breakdown: Record<string, number>;
+  rating: number | null;
+  maxRating: number | null;
+  rank: string | null;
+  contests: number;
+  ratingHistory: { date: string; rating: number; contest: string }[];
+  daily: Record<string, number>;
+  dailyKind: "submissions" | "accepted" | "contests";
+  recent: { title: string; url: string; date: string }[];
+}
+
+class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    /** Where a browser can get a PDF that the site wouldn't give Study App. */
+    readonly saveFrom = "",
+  ) {
+    super(message);
+  }
+}
+
+async function request<T>(path: string, body?: unknown, method = "POST"): Promise<T> {
+  const raw = body instanceof Blob || body instanceof ArrayBuffer;
+  let response: Response;
+  try {
+    response = await fetch(
+      path,
+      body === undefined
+        ? undefined
+        : {
+            method,
+            headers: {
+              "Content-Type": raw ? "application/octet-stream" : "application/json",
+              "X-Study-App": "1",
+            },
+            body: raw ? body : JSON.stringify(body),
+          },
+    );
+  } catch {
+    throw new ApiError("Study App isn't running. Start it again in your terminal, then retry.", 0);
+  }
+  const data: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const { detail, saveFrom } = (data ?? {}) as { detail?: unknown; saveFrom?: unknown };
+    throw new ApiError(
+      typeof detail === "string" ? detail : "Something went wrong. Try again.",
+      response.status,
+      typeof saveFrom === "string" ? saveFrom : "",
+    );
+  }
+  return data as T;
+}
+
+const query = (values: Record<string, string>) => new URLSearchParams(values).toString();
+
+export const api = {
+  version: () => request<{ running: string; installed: string }>("/api/version"),
+  today: () => request<TodayData>("/api/today"),
+  review: () => request<ReviewData>("/api/review"),
+  accounts: () => request<Account[]>("/api/accounts"),
+  rate: (card: ReviewCard, correct: boolean, answer: string) =>
+    request(`/api/review/${encodeURIComponent(card.id)}`, {
+      seen: card.schedule,
+      correct,
+      answer,
+    }),
+  check: (card: ReviewCard, answer: string) =>
+    request<Verdict>(`/api/review/${encodeURIComponent(card.id)}/check`, { answer }),
+  undo: () => request<{ card: string }>("/api/review/undo", {}),
+  setDone: (lane: string, key: string, done: boolean) =>
+    request<Lane>(`/api/lanes/${encodeURIComponent(lane)}/items/${key}`, { done }),
+  chats: () => request<ChatSummary[]>("/api/chats"),
+  chat: (chat: string) => request<Chat>(`/api/chats/${chat}`),
+  /** Start a chat; it can carry on from an imported chat, or go over cards missed in Review. */
+  startChat: (text: string, from: { continues?: string; cards?: string[] } = {}) =>
+    request<Chat>("/api/chats", { text, ...from }),
+  send: (chat: string, text: string, voice?: Delivery) =>
+    request<Chat>(`/api/chats/${chat}/messages`, { text, voice }),
+  answerChange: (chat: string, change: string, allow: boolean) =>
+    request(`/api/chats/${chat}/changes/${change}`, { allow }),
+  removeCard: (chat: string, card: string) =>
+    request<Chat>(`/api/chats/${chat}/cards/${encodeURIComponent(card)}/remove`, {}),
+  stop: (chat: string) => request(`/api/chats/${chat}/stop`, {}),
+  deleteChat: (chat: string) => request(`/api/chats/${chat}`, {}, "DELETE"),
+  createMock: (type: MockType, focus: string, minutes: number) =>
+    request<Chat>("/api/mocks", { type, focus, minutes }),
+  startMock: (chat: string) => request<Chat>(`/api/mocks/${chat}/start`, {}),
+  endMock: (chat: string) => request<Chat>(`/api/mocks/${chat}/end`, {}),
+  voiceStatus: () => request<{ downloaded: boolean }>("/api/voice"),
+  transcribe: (wav: Blob, hint: string) =>
+    request<Transcript>(`/api/voice?${query({ hint: hint.slice(0, 300) })}`, wav),
+  papers: () => request<Paper[]>("/api/papers"),
+  addPaper: (source: string) => request<Paper>("/api/papers", { source }),
+  /** Upload a PDF; source is the link it was saved from, so the paper keeps that link. */
+  uploadPaper: (file: File, source = "") =>
+    request<Paper>(`/api/papers/upload?${query({ filename: file.name, source })}`, file),
+  searchPapers: (q: string) => request<FoundPaper[]>(`/api/papers/search?${query({ q })}`),
+  suggestedPapers: () => request<FoundPaper[]>("/api/papers/suggested"),
+  trendingPapers: () => request<FoundPaper[]>("/api/papers/trending"),
+  readPaper: (slug: string) => request<{ id: string }>(`/api/papers/${slug}/read`, {}),
+  progress: () => request<ProgressData>("/api/progress"),
+  coding: (refresh = false) =>
+    request<{ profiles: CodingProfile[] }>(`/api/progress/coding${refresh ? "?refresh=true" : ""}`),
+};
+
+export function figureUrl(figure: Figure): string {
+  const { page, top, bottom, left, right } = figure;
+  const values = { page, top, bottom, left, right };
+  const params = Object.entries(values).map(([key, value]) => [key, String(value)]);
+  return `/api/papers/${figure.paper}/crop?${new URLSearchParams(params).toString()}`;
+}
+
+export function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export function errorStatus(error: unknown): number {
+  return error instanceof ApiError ? error.status : 0;
+}
+
+export function errorSaveFrom(error: unknown): string {
+  return error instanceof ApiError ? error.saveFrom : "";
+}

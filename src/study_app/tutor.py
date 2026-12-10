@@ -1,0 +1,654 @@
+"""Runs chats on the learner's own Claude Code.
+
+Claude Code keeps the sign-in. This app sends it messages, shows its replies as they arrive, and
+holds every file change until the learner approves it. Each chat keeps its Claude Code
+connection open for a while after a reply, so the next one starts quickly.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import shutil
+import uuid
+from collections.abc import AsyncIterator, Callable
+from contextlib import suppress
+from dataclasses import dataclass
+from datetime import date, datetime
+from typing import Any
+
+from claude_agent_sdk import (
+    AssistantMessage,
+    ClaudeAgentOptions,
+    ClaudeSDKClient,
+    HookMatcher,
+    Message,
+    PermissionResultAllow,
+    PermissionResultDeny,
+    ResultMessage,
+    StreamEvent,
+    SystemMessage,
+    TextBlock,
+    ToolPermissionContext,
+    ToolUseBlock,
+    get_session_info,
+)
+
+from . import accounts, claude_history, reviews, tutor_tools
+from .access import TOOLS, Access, describe_change
+from .cards import parse_deck
+from .chats import Chat, ChatStore, now, title_for
+from .config import Config
+from .files import StudyFileError, read_text
+from .tutor_prompt import MOCK_TYPES, learner_profile, study_snapshot, system_prompt
+
+_HISTORY_LIMIT = 40_000
+_BRIEF_LIMIT = 4_000
+_FOCUS_LIMIT = 200
+_FRAME_SECONDS = 0.05  # group quick updates, so a fast reply does not flood the page
+_IDLE_SECONDS = 15 * 60  # how long a chat's Claude Code connection stays open after a reply
+END_MOCK = "Please end the interview now and give me my scorecard."
+
+
+class TutorError(Exception):
+    """The request can't be done right now. The message is shown to the learner."""
+
+
+class ChatNotFound(Exception):
+    """No chat has that ID."""
+
+
+class Turn:
+    """One reply in progress."""
+
+    def __init__(self, tutor: Tutor, chat: Chat, reply: dict[str, Any], config: Config) -> None:
+        self.tutor = tutor
+        self.chat = chat
+        self.reply = reply
+        self.config = config
+        self.access = Access.from_config(config)
+        self.task: asyncio.Task[None] | None = None
+        self.stopping = False
+        self.error_kind = ""
+        self.version = 0
+        self.signal = asyncio.Event()
+        self._waiting: dict[str, asyncio.Future[bool]] = {}
+
+    @property
+    def parts(self) -> list[dict[str, Any]]:
+        return self.reply["parts"]
+
+    @property
+    def finished(self) -> bool:
+        return self.reply["state"] != "running"
+
+    def changed(self) -> None:
+        self.version += 1
+        self.signal.set()
+        self.signal = asyncio.Event()
+
+    def show(self, part: dict[str, Any]) -> None:
+        self.parts.append(part)
+        self.changed()
+
+    def today(self) -> date:
+        return self.tutor.today()
+
+    def new_mock(self, kind: str, focus: str, minutes: int, brief: str) -> Chat:
+        return self.tutor.create_mock(kind, focus, minutes, source=self.chat.id, brief=brief)
+
+    def finish_mock(self, result: dict[str, Any]) -> None:
+        self.chat.meta |= {"state": "done", "finished": now(), **result}
+        self.show({"kind": "scorecard", **result})
+
+    def handle(self, message: Message) -> None:
+        if isinstance(message, SystemMessage) and message.subtype == "init":
+            self.chat.session = message.data.get("session_id", self.chat.session)
+        elif isinstance(message, StreamEvent):
+            self._stream(message.event)
+        elif isinstance(message, AssistantMessage):
+            if message.error:
+                self.error_kind = message.error
+            for block in message.content:
+                if isinstance(block, ToolUseBlock):
+                    self._step(block.name, block.input)
+                elif isinstance(block, TextBlock) and not message.error:
+                    self._settle(block.text)
+        elif isinstance(message, ResultMessage):
+            self.chat.session = message.session_id or self.chat.session
+            if message.is_error and not self.stopping:
+                self.fail(message.result or "; ".join(message.errors or []))
+
+    def _stream(self, event: dict[str, Any]) -> None:
+        if event.get("type") == "content_block_start":
+            if event["content_block"].get("type") == "text":
+                self.show({"kind": "text", "text": ""})
+        elif event.get("type") == "content_block_delta":
+            text = event["delta"].get("text")
+            if text and self.parts and self.parts[-1]["kind"] == "text":
+                self.parts[-1]["text"] += text
+                self.changed()
+
+    def _settle(self, text: str) -> None:
+        """Make sure a finished block is shown even if it never streamed."""
+        if not any(part["kind"] == "text" and part["text"] == text for part in self.parts):
+            self.show({"kind": "text", "text": text})
+
+    def _step(self, tool: str, values: dict[str, Any]) -> None:
+        file = self.access.label(
+            self.access.resolve(values.get("file_path") or values.get("path") or ".")
+        )
+        if tool == "WebSearch":
+            label = f"Searched the web for {values.get('query', '')}"
+        elif tool == tutor_tools.PREFIX + "add_paper":
+            label = "Saving the paper"
+        elif tool not in {"Read", "Grep", "Glob"}:
+            return  # Edits and the study tools have their own cards.
+        elif self.access.decide(tool, values)[0] == "deny":
+            label = f"Skipped {file}, which isn't shared with the tutor"
+        elif tool == "Read":
+            label = f"Read {file}"
+        else:
+            label = f"Looked through {file}"
+        if not self.parts or self.parts[-1] != {"kind": "step", "text": label}:
+            self.show({"kind": "step", "text": label})
+
+    async def ask(self, tool: str, values: dict[str, Any]) -> bool:
+        """Show a file change and wait for the learner's answer."""
+        path = self.access.resolve(values.get("file_path", ""))
+        part = {
+            "kind": "change",
+            "id": uuid.uuid4().hex,
+            "file": self.access.label(path),
+            "isNew": not path.exists(),
+            "diff": describe_change(path, tool, values),
+            "state": "waiting",
+        }
+        answer: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+        self._waiting[part["id"]] = answer
+        self.show(part)
+        try:
+            allowed = await answer
+            part["state"] = "allowed" if allowed else "declined"
+            return allowed
+        except asyncio.CancelledError:
+            part["state"] = "declined"
+            raise
+        finally:
+            del self._waiting[part["id"]]
+            self.changed()
+
+    def answer(self, change_id: str, allow: bool) -> bool:
+        waiting = self._waiting.get(change_id)
+        if waiting is None or waiting.done():
+            return False
+        waiting.set_result(allow)
+        return True
+
+    def decline_all(self) -> None:
+        for change_id in list(self._waiting):
+            self.answer(change_id, False)
+
+    def fail(self, detail: str) -> None:
+        self.reply["state"] = "failed"
+        self.reply["error"] = _explain(self.error_kind, detail)
+
+
+@dataclass(frozen=True)
+class _Setup:
+    """What a Claude Code connection was started with; a change needs a new connection."""
+
+    folder: str
+    model: str | None
+    prompt: str
+    kind: str
+
+
+class _Connection:
+    """One chat's open Claude Code session. Its callbacks act on whichever reply is running."""
+
+    def __init__(self, setup: _Setup) -> None:
+        self.setup = setup
+        self.client: ClaudeSDKClient | None = None
+        self.turn: Turn | None = None
+        self.closer: asyncio.TimerHandle | None = None
+
+    def current(self) -> Turn:
+        if self.turn is None:
+            raise RuntimeError("No reply is running.")
+        return self.turn
+
+    async def open(self, executable: str, config: Config, chat: Chat, resume: str | None) -> None:
+        self.client = ClaudeSDKClient(options=self._options(executable, config, chat, resume))
+        await self.client.connect()
+
+    async def close(self) -> None:
+        if self.closer:
+            self.closer.cancel()
+        client, self.client = self.client, None
+        if client is not None:
+            with suppress(Exception):
+                await asyncio.wait_for(client.disconnect(), timeout=5)
+
+    def _options(
+        self, executable: str, config: Config, chat: Chat, resume: str | None
+    ) -> ClaudeAgentOptions:
+        async def gate(values: dict[str, Any], _id: str | None, _context: Any) -> dict[str, Any]:
+            # Runs before every tool, so a folder's own settings can't skip the approval step.
+            decision, reason = "deny", "No reply is running."
+            if self.turn is not None:
+                decision, reason = self.turn.access.decide(
+                    values["tool_name"], values["tool_input"]
+                )
+            return {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": decision,
+                    "permissionDecisionReason": reason,
+                }
+            }
+
+        async def approve(
+            tool: str, values: dict[str, Any], _context: ToolPermissionContext
+        ) -> PermissionResultAllow | PermissionResultDeny:
+            turn = self.turn
+            if turn is None:
+                return PermissionResultDeny(message="No reply is running.")
+            decision, reason = turn.access.decide(tool, values)
+            if decision == "deny":
+                return PermissionResultDeny(message=reason)
+            if decision == "allow" or await turn.ask(tool, values):
+                return PermissionResultAllow()
+            return PermissionResultDeny(message="The learner declined this change.")
+
+        return ClaudeAgentOptions(
+            cli_path=executable,
+            cwd=config.folder,
+            model=config.tutor.model,
+            system_prompt=self.setup.prompt,
+            tools=TOOLS,
+            mcp_servers={tutor_tools.SERVER: tutor_tools.server(self.current, chat.kind)},
+            setting_sources=["project"],
+            strict_mcp_config=True,
+            hooks={"PreToolUse": [HookMatcher(hooks=[gate])]},
+            can_use_tool=approve,
+            include_partial_messages=True,
+            resume=resume,
+        )
+
+
+class Tutor:
+    """All chats. Every method runs on the server's event loop, so no locks are needed."""
+
+    def __init__(self, config: Callable[[], Config], today: Callable[[], date]) -> None:
+        self._config = config
+        self.today = today
+        self._turns: dict[str, Turn] = {}
+        self._connections: dict[str, _Connection] = {}
+
+    def chats(self) -> list[Chat]:
+        config = self._config()
+        store = ChatStore(config.chats)
+        claude_history.sync(config.folder, store)
+        return store.list()
+
+    def find(self, chat_id: str) -> Chat | None:
+        """The chat, or None when there is no such chat any more."""
+        if not chat_id:
+            return None
+        try:
+            return self.chat(chat_id)
+        except (ChatNotFound, StudyFileError):
+            return None
+
+    def chat(self, chat_id: str) -> Chat:
+        turn = self._turns.get(chat_id)
+        if turn:
+            return turn.chat
+        chat = self._store().load(chat_id)
+        if chat is None or chat.meta.get("deleted"):
+            raise ChatNotFound
+        last = chat.messages[-1] if chat.messages else {}
+        if last.get("state") == "running":
+            _stop(last)  # The app closed while this reply was being written.
+        return chat
+
+    def start(self, text: str, kind: str = "chat", meta: dict[str, Any] | None = None) -> Chat:
+        """Start a chat with its first message."""
+        title = text
+        if kind == "paper":
+            title = (meta or {}).get("title") or text
+        source = self._store().load((meta or {}).get("continues", ""))
+        if source:
+            title = source.title  # carrying on an earlier chat, so keep its name
+        chat = Chat.new(title, kind=kind, meta=meta)
+        return self._send(chat, text, None)
+
+    def send(self, chat_id: str, text: str, voice: dict[str, Any] | None = None) -> Chat:
+        chat = self.chat(chat_id)
+        if chat.read_only:
+            raise TutorError(
+                "This chat is from Claude Code and stays as it was. Continue it in a new one."
+            )
+        if chat.kind == "mock" and chat.meta.get("state") == "done":
+            raise TutorError("This interview is over. Start a new mock to practise again.")
+        return self._send(chat, text, voice)
+
+    def create_mock(
+        self, kind: str, focus: str, minutes: int, source: str = "", brief: str = ""
+    ) -> Chat:
+        """Set up a mock interview. A tutor that sets one up passes its chat as the source, and a
+        brief for the interviewer on what the learner covered there and where they got stuck."""
+        if kind not in MOCK_TYPES:
+            raise TutorError("Choose a concept, coding, design or research interview.")
+        focus = focus.strip()[:_FOCUS_LIMIT]  # the same limit as the Mocks page
+        title = focus or "Any topic"  # the page shows the kind beside it
+        meta = {"type": kind, "focus": focus, "minutes": minutes, "state": "ready", "from": source}
+        if brief.strip():
+            meta["brief"] = brief.strip()[:_BRIEF_LIMIT]
+        chat = Chat.new(title, kind="mock", meta=meta)
+        self._store().save(chat)
+        return chat
+
+    async def follow(self, chat_id: str) -> AsyncIterator[Chat]:
+        """Yield the chat now, and again each time the running reply changes."""
+        turn = self._turns.get(chat_id)
+        if turn is None:
+            yield self.chat(chat_id)
+            return
+        seen = -1
+        while True:
+            signal = turn.signal
+            if turn.version == seen:
+                await signal.wait()
+                continue
+            seen, finished = turn.version, turn.finished
+            yield turn.chat
+            if finished:
+                return
+            await asyncio.sleep(_FRAME_SECONDS)
+
+    def answer(self, chat_id: str, change_id: str, allow: bool) -> None:
+        turn = self._turns.get(chat_id)
+        if turn is None or not turn.answer(change_id, allow):
+            raise TutorError("That change is no longer waiting for an answer.")
+
+    def remove_card(self, chat_id: str, card_id: str) -> Chat:
+        """Take a card the tutor added back out of the deck."""
+        chat = self.chat(chat_id)
+        for message in chat.messages:
+            for part in message.get("parts", []):
+                for card in part.get("cards", []) if part["kind"] == "cards" else []:
+                    if card["id"] == card_id and not card["removed"]:
+                        reviews.remove(self._config(), card_id, card["schedule"])
+                        card["removed"] = True
+                        self._store().save(chat)
+                        if chat.id in self._turns:
+                            self._turns[chat.id].changed()
+                        return chat
+        raise TutorError("That card isn't in this chat, or it was already removed.")
+
+    async def stop(self, chat_id: str) -> None:
+        turn = self._turns.get(chat_id)
+        if turn is None or turn.task is None:
+            return
+        turn.stopping = True
+        turn.decline_all()
+        connection = self._connections.get(chat_id)
+        if connection is None or connection.client is None:
+            turn.task.cancel()  # Still starting up, so there is nothing to interrupt.
+        else:
+            with suppress(Exception):
+                await asyncio.wait_for(connection.client.interrupt(), timeout=3)
+        _, pending = await asyncio.wait({turn.task}, timeout=3)
+        if pending:
+            turn.task.cancel()
+            await asyncio.wait(pending)
+
+    async def delete(self, chat_id: str) -> None:
+        await self.stop(chat_id)
+        await self._disconnect(chat_id)
+        store = self._store()
+        chat = store.load(chat_id)
+        if chat and chat.read_only:
+            # Kept as a marker, so the next sync doesn't copy the Claude Code chat again.
+            chat.meta["deleted"] = True
+            chat.messages = []
+            store.save(chat)
+        else:
+            store.delete(chat_id)
+
+    async def close(self) -> None:
+        await asyncio.gather(*(self.stop(chat_id) for chat_id in list(self._turns)))
+        await asyncio.gather(*(self._disconnect(chat_id) for chat_id in list(self._connections)))
+
+    def _store(self) -> ChatStore:
+        return ChatStore(self._config().chats)
+
+    def _send(self, chat: Chat, text: str, voice: dict[str, Any] | None) -> Chat:
+        if chat.id in self._turns:
+            raise TutorError("The tutor is still answering. Wait, or press Stop first.")
+        config = self._config()
+        if chat.kind == "mock" and chat.meta.get("state") == "ready":
+            chat.meta |= {"state": "running", "started": now()}
+        said = [message["text"] for message in chat.messages if message["role"] == "learner"]
+        if chat.kind == "chat" and len(said) == 1 and _greeting(said[0], chat.title):
+            chat.title = title_for(text)  # name the chat after what it's about, not "hi"
+        learner: dict[str, Any] = {"role": "learner", "text": text, "at": now()}
+        if voice:
+            learner["voice"] = voice
+        prompt = self._prompt(config, chat, text, voice)
+        reply: dict[str, Any] = {"role": "tutor", "state": "running", "parts": [], "error": ""}
+        chat.messages += [learner, reply]
+        chat.touch()
+        self._store().save(chat)
+        turn = Turn(self, chat, reply, config)
+        self._turns[chat.id] = turn
+        turn.task = asyncio.create_task(self._run(turn, config, prompt))
+        return chat
+
+    def _prompt(self, config: Config, chat: Chat, text: str, voice: dict[str, Any] | None) -> str:
+        """Build the message: what the tutor needs to know, then what the learner wrote."""
+        blocks: list[str] = []
+        connected = chat.id in self._connections
+        if not connected and not self._resumable(config, chat):
+            chat.session = ""
+            chat.snapshot = ""
+            chat.meta.pop("profile", None)  # a new session has seen neither
+            history = _history(chat.messages)
+            source = chat.meta.get("continues")
+            if not history and source:
+                earlier = self._store().load(source)
+                history = _history(earlier.messages) if earlier else ""
+            if history:
+                blocks.append(f"<earlier_conversation>\n{history}\n</earlier_conversation>")
+        # Who the learner is, sent once per session and again whenever their notes change.
+        profile = learner_profile(config)
+        seen = hashlib.sha256(profile.encode()).hexdigest()[:16] if profile else ""
+        if seen != chat.meta.get("profile", ""):
+            chat.meta["profile"] = seen
+            if profile:
+                blocks.append(f"<learner_profile>\n{profile}\n</learner_profile>")
+        snapshot = study_snapshot(config, self.today(), chat.id)
+        if snapshot != chat.snapshot:
+            chat.snapshot = snapshot
+            blocks.append(f"<study_snapshot>\n{snapshot}\n</study_snapshot>")
+        if chat.kind == "paper" and not chat.messages:
+            blocks.append(f"<paper>\n{_paper_context(config, chat)}\n</paper>")
+        if chat.meta.get("cards") and not chat.messages:
+            missed = _missed_cards(config, chat.meta["cards"])
+            if missed:
+                blocks.append(f"<missed_cards>\n{missed}\n</missed_cards>")
+        if chat.kind == "mock":
+            blocks.append(_clock(chat))
+        if voice:
+            blocks.append(_delivery(voice))
+        if not blocks and text.startswith("/"):
+            blocks.append("The learner wrote:")  # otherwise Claude Code runs it as a command
+        return "\n\n".join([*blocks, text])
+
+    def _resumable(self, config: Config, chat: Chat) -> bool:
+        # Claude Code clears old sessions, so the app keeps its own copy of every chat.
+        return bool(chat.session) and get_session_info(chat.session, str(config.folder)) is not None
+
+    async def _run(self, turn: Turn, config: Config, prompt: str) -> None:
+        connection: _Connection | None = None
+        try:
+            connection = await self._connect(turn, config)
+            connection.turn = turn
+            client = connection.client
+            assert client is not None
+            await client.query(prompt)
+            async for message in client.receive_response():
+                turn.handle(message)
+        except asyncio.CancelledError:
+            turn.stopping = True
+            await self._disconnect(turn.chat.id)
+        except TutorError as exc:
+            turn.error_kind = "app"
+            turn.reply |= {"state": "failed", "error": str(exc)}
+        except Exception as exc:
+            # Whatever went wrong, the learner needs a reply that ends, not a spinner.
+            await self._disconnect(turn.chat.id)
+            if not turn.stopping and not turn.finished:
+                turn.fail(str(exc))
+        finally:
+            if connection is not None:
+                connection.turn = None
+            await self._finish(turn)
+
+    async def _connect(self, turn: Turn, config: Config) -> _Connection:
+        """Reuse the chat's open connection, or open one (resuming its session if it can)."""
+        chat = turn.chat
+        setup = _Setup(
+            str(config.folder), config.tutor.model, system_prompt(config, chat), chat.kind
+        )
+        connection = self._connections.get(chat.id)
+        if connection and connection.closer:
+            connection.closer.cancel()
+        if connection and connection.client and connection.setup == setup:
+            return connection
+        await self._disconnect(chat.id)
+        executable = shutil.which("claude")
+        if executable is None:
+            raise TutorError("Claude Code isn't installed. Today shows how to get it.")
+        connection = _Connection(setup)
+        self._connections[chat.id] = connection
+        connection.turn = turn
+        await connection.open(executable, config, chat, chat.session or None)
+        return connection
+
+    async def _disconnect(self, chat_id: str) -> None:
+        connection = self._connections.pop(chat_id, None)
+        if connection:
+            await connection.close()
+
+    async def _finish(self, turn: Turn) -> None:
+        turn.reply["parts"] = [
+            part for part in turn.parts if part["kind"] != "text" or part["text"].strip()
+        ]
+        failed = turn.reply["state"] == "failed" and turn.error_kind != "app"
+        if failed and await asyncio.to_thread(_signed_out):
+            turn.reply["error"] = _SIGNED_OUT
+        if turn.stopping:
+            _stop(turn.reply)
+        elif turn.reply["state"] == "running":
+            turn.reply["state"] = "done"
+        turn.chat.touch()
+        self._turns.pop(turn.chat.id, None)
+        connection = self._connections.get(turn.chat.id)
+        if connection:
+            loop = asyncio.get_running_loop()
+            connection.closer = loop.call_later(
+                _IDLE_SECONDS, lambda: loop.create_task(self._disconnect(turn.chat.id))
+            )
+        try:
+            self._store().save(turn.chat)
+        finally:
+            turn.changed()
+
+
+_SIGNED_OUT = (
+    "Claude Code is signed out. Run `claude auth login` in your terminal, then send this again."
+)
+
+
+def _stop(reply: dict[str, Any]) -> None:
+    reply["state"] = "stopped"
+    for part in reply["parts"]:
+        if part.get("state") == "waiting":
+            part["state"] = "declined"
+
+
+def _signed_out() -> bool:
+    return accounts.check(accounts.TOOLS[0]).state == "signed_out"
+
+
+def _explain(kind: str, detail: str) -> str:
+    detail = detail.strip()
+    if kind == "authentication_failed":
+        return _SIGNED_OUT
+    if kind == "rate_limit":
+        return detail or "You've reached your Claude plan's limit for now. Try again later."
+    return detail or "Claude Code stopped without an answer. Send your message again."
+
+
+def _history(messages: list[dict[str, Any]]) -> str:
+    lines = []
+    for message in messages:
+        if message["role"] == "learner":
+            lines.append(f"Learner: {message['text']}")
+        else:
+            text = "\n".join(part["text"] for part in message["parts"] if part["kind"] == "text")
+            lines.append(f"Tutor: {text}")
+    return "\n\n".join(lines)[-_HISTORY_LIMIT:]
+
+
+def _greeting(first: str, title: str) -> bool:
+    """Whether a chat is still named after a first message too short to say what it's about."""
+    return title == title_for(first) and len(first.split()) <= 3
+
+
+def _clock(chat: Chat) -> str:
+    started = datetime.fromisoformat(chat.meta.get("started") or now())
+    used = int((datetime.now().astimezone() - started).total_seconds() // 60)
+    minutes = chat.meta.get("minutes", 30)
+    return f"<interview_clock>{used} of {minutes} minutes used</interview_clock>"
+
+
+def _delivery(voice: dict[str, Any]) -> str:
+    seconds = round(voice.get("seconds", 0))
+    length = f"{seconds // 60} min {seconds % 60} s" if seconds >= 60 else f"{seconds} s"
+    return (
+        f"(Spoken answer: {length}, {voice.get('wpm', 0)} words a minute, "
+        f"{voice.get('fillers', 0)} filler words.)"
+    )
+
+
+def _missed_cards(config: Config, ids: list[str]) -> str:
+    """The cards the learner just missed in Review, each with the answer they gave."""
+    try:
+        deck = parse_deck(read_text(config.deck.path))
+    except StudyFileError:
+        return ""
+    answers = {miss["card"]: miss["answer"] for miss in reviews.misses(config)}
+    blocks = []
+    for card_id in ids:
+        card = deck.find(card_id)
+        if card is None:
+            continue  # taken out of the deck since
+        answer = answers.get(card.id) or "(nothing written)"
+        blocks.append(
+            f"{card.id} | {card.track} | {card.topic}\nQ: {card.question}\nA: {card.answer}\n"
+            f"Their answer: {answer}"
+        )
+    return "\n\n".join(blocks)
+
+
+def _paper_context(config: Config, chat: Chat) -> str:
+    slug = chat.meta.get("paper", "")
+    text_file = config.papers.folder / slug / "paper.md"
+    return (
+        f"Slug: {slug}\nTitle: {chat.meta.get('title', '')}\n"
+        f"Text with page markers: {text_file}\nPDF: {text_file.with_name('paper.pdf')}"
+    )
