@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from study_app.live import Streams
+from deskmate.live import Streams
 
 
 async def _forever(closed: list[str]) -> AsyncIterator[str]:

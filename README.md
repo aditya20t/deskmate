@@ -1,4 +1,4 @@
-# Study App
+# Deskmate
 
 A local study desk on top of your own Markdown plan and flashcards, with a tutor that runs on your own Claude Code.
 
@@ -19,21 +19,21 @@ The tutor needs [Claude Code](https://claude.com/claude-code), signed in to your
 
 ```sh
 cd web && npm install && npm run build && cd ..
-uv run study-app ~/study
+uv run deskmate ~/study
 ```
 
 Give it the folder you study in.
 A new or empty folder gets a sample plan and deck.
 A folder that already has notes gets only the app's settings and an empty deck, and none of your files are changed.
-The app remembers the folder, so next time `uv run study-app` is enough.
+The app remembers the folder, so next time `uv run deskmate` is enough.
 
 ## Your study folder
 
 Everything lives in the study folder:
 
 - Your own Markdown files: plans, notes, the review deck, a journal.
-- `.study-app/config.toml`: the settings, with paths relative to the study folder.
-- `.study-app/chats`, `.study-app/reviews.jsonl`: chats and review history, readable only by you.
+- `.deskmate/config.toml`: the settings, with paths relative to the study folder.
+- `.deskmate/chats`, `.deskmate/reviews.jsonl`: chats and review history, readable only by you.
 - `papers/`: papers you add, each with its PDF and text.
 
 In the settings:
@@ -91,7 +91,7 @@ The plan shows at the top of Today.
 Plan items and reviews tick themselves as the work gets done; you tick other tasks yourself.
 A day counts as studied when you review, chat, write notes, log in your daily log or practise on your coding profiles.
 Planning the day, and the opening message the app writes when you press a button, don't count on their own.
-Plans are kept in `.study-app/days/`, one file a day.
+Plans are kept in `.deskmate/days/`, one file a day.
 
 ## Mock interviews
 
@@ -124,11 +124,11 @@ The Papers page also searches arXiv, lists today's trending papers, and shows ne
 ## Develop
 
 ```sh
-uv run study-app ~/study --no-open   # API on port 8321
+uv run deskmate ~/study --no-open   # API on port 8321
 cd web && npm run dev                # page with live reload
 
 uv run pytest && uv run ruff check && uv run ruff format --check
 cd web && npm run lint && npm run build
 ```
 
-After an update, the page asks you to reload, or to restart `study-app` if the server changed.
+After an update, the page asks you to reload, or to restart `deskmate` if the server changed.

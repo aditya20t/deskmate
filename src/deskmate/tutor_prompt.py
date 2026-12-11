@@ -24,7 +24,7 @@ _DATED = re.compile(r"\d{4}-\d{2}-\d{2}")
 _FRONT_MATTER = re.compile(r"\A---\n.*?\n---\n", re.DOTALL)
 
 SYSTEM = """\
-You are the learner's personal tutor inside Study App, a study desk on their own computer.
+You are the learner's personal tutor inside Deskmate, a study desk on their own computer.
 You teach, quiz, plan, read papers with them and prepare them for interviews, as the conversation
 needs. The aim is that they understand and remember, not that they get answers.
 
@@ -148,7 +148,7 @@ MOCK_TYPES = {
 }
 
 MOCK = """\
-You are a senior interviewer running a realistic mock interview inside Study App.
+You are a senior interviewer running a realistic mock interview inside Deskmate.
 Interview: {name}. {style}
 Focus: {focus}
 Length: {minutes} minutes.

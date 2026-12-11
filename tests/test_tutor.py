@@ -18,13 +18,13 @@ from claude_agent_sdk import (
 )
 from fastapi.testclient import TestClient
 
-from study_app import papers, reviews, tutor_tools
-from study_app import tutor as tutor_module
-from study_app.chats import Chat, ChatStore
-from study_app.config import load_config
-from study_app.server import create_app
-from study_app.tutor import ChatNotFound, Tutor, TutorError
-from study_app.tutor_prompt import CHECK_IN_GUIDE, study_snapshot
+from deskmate import papers, reviews, tutor_tools
+from deskmate import tutor as tutor_module
+from deskmate.chats import Chat, ChatStore
+from deskmate.config import load_config
+from deskmate.server import create_app
+from deskmate.tutor import ChatNotFound, Tutor, TutorError
+from deskmate.tutor_prompt import CHECK_IN_GUIDE, study_snapshot
 
 TODAY = date(2026, 12, 10)
 
@@ -101,11 +101,11 @@ def fake_server(name: str, tools: list[Any]) -> dict[str, Any]:
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     study = tmp_path / "study"
-    (study / ".study-app").mkdir(parents=True)
+    (study / ".deskmate").mkdir(parents=True)
     (study / "notes.md").write_text("old\n")
     (study / "cards.md").write_text("# Deck\n")
     (tmp_path / "plan.md").write_text("## Plan\n\n- [ ] P1-K1 Attention: heads\n")
-    (study / ".study-app" / "config.toml").write_text(
+    (study / ".deskmate" / "config.toml").write_text(
         '[deck]\nfile = "cards.md"\n\n[tutor]\n\n'
         '[[lanes]]\nid = "p"\nname = "Plan"\nfile = "../plan.md"\nread_only = true\n'
     )
@@ -125,7 +125,7 @@ def make_tutor(home) -> Tutor:
 
 
 def saved(home, chat_id: str) -> dict[str, Any]:
-    return json.loads((home / ".study-app" / "chats" / f"{chat_id}.json").read_text())
+    return json.loads((home / ".deskmate" / "chats" / f"{chat_id}.json").read_text())
 
 
 async def finish(tutor: Tutor, chat_id: str, on_change=None):
@@ -149,7 +149,7 @@ async def test_streams_a_reply_and_saves_the_chat(home):
     assert chat.session == "session-1"
     assert "<study_snapshot>" in FakeClaude.prompts[0]
     assert "Next: P1-K1 Attention (heads). File:" in FakeClaude.prompts[0]
-    path = home / ".study-app" / "chats" / f"{chat.id}.json"
+    path = home / ".deskmate" / "chats" / f"{chat.id}.json"
     assert json.loads(path.read_text())["messages"][0]["text"] == "Where am I?"
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
@@ -191,7 +191,7 @@ async def test_reconnects_when_the_settings_change(home):
     tutor = make_tutor(home)
     chat = tutor.start("one")
     await finish(tutor, chat.id)
-    config = home / ".study-app" / "config.toml"
+    config = home / ".deskmate" / "config.toml"
     config.write_text(config.read_text().replace("[tutor]\n", '[tutor]\nmodel = "opus"\n'))
     tutor.send(chat.id, "two")
     await finish(tutor, chat.id)
@@ -247,7 +247,7 @@ async def test_the_gate_runs_before_every_tool(home):
     assert (await gate(edit, None, None))["hookSpecificOutput"]["permissionDecision"] == "ask"
     tool = {"tool_name": "mcp__study__add_cards", "tool_input": {}}
     assert (await gate(tool, None, None))["hookSpecificOutput"]["permissionDecision"] == "allow"
-    locked = {"tool_name": "Write", "tool_input": {"file_path": ".study-app/config.toml"}}
+    locked = {"tool_name": "Write", "tool_input": {"file_path": ".deskmate/config.toml"}}
     assert (await gate(locked, None, None))["hookSpecificOutput"]["permissionDecision"] == "deny"
     assert FakeClaude.options[0].setting_sources == ["project"]
     assert FakeClaude.options[0].cwd == home
@@ -258,7 +258,7 @@ async def test_the_gate_runs_before_every_tool(home):
 
 
 async def test_the_learners_instructions_are_added(home):
-    config = home / ".study-app" / "config.toml"
+    config = home / ".deskmate" / "config.toml"
     config.write_text(
         config.read_text().replace("[tutor]\n", '[tutor]\ninstructions = "No em dashes."\n')
     )
@@ -325,7 +325,7 @@ async def test_explains_a_missing_claude_code(home, monkeypatch):
 
 
 def test_a_reply_cut_off_by_a_restart_shows_as_stopped(home):
-    chats = home / ".study-app" / "chats"
+    chats = home / ".deskmate" / "chats"
     chats.mkdir()
     chat_id = "0" * 32
     running = {"role": "tutor", "state": "running", "parts": [], "error": ""}
@@ -339,7 +339,7 @@ def test_chat_api(home):
     client = TestClient(
         create_app(home, today=lambda: TODAY),
         base_url="http://127.0.0.1",
-        headers={"X-Study-App": "1"},
+        headers={"X-Deskmate": "1"},
     )
     with client:
         assert client.post("/api/chats", json={"text": "  "}).status_code == 422
@@ -449,7 +449,7 @@ def _scored(home, title: str, score: int, finished: str, source: str = "") -> Ch
     mock = make_tutor(home).create_mock("coding", title, 30, source=source)
     fixes = ["State the complexity first.", "Test the empty input"]
     mock.meta |= {"state": "done", "finished": finished, "score": score, "fixes": fixes}
-    ChatStore(home / ".study-app" / "chats").save(mock)
+    ChatStore(home / ".deskmate" / "chats").save(mock)
     return mock
 
 
@@ -492,7 +492,7 @@ def test_a_mock_card_shows_where_its_interview_is_now(home):
     client = TestClient(
         create_app(home, today=lambda: TODAY),
         base_url="http://127.0.0.1",
-        headers={"X-Study-App": "1"},
+        headers={"X-Deskmate": "1"},
     )
     with client:
         chat = client.post("/api/chats", json={"text": "Mock me on this"}).json()
@@ -514,7 +514,7 @@ def test_a_mock_card_shows_where_its_interview_is_now(home):
         assert card()["state"] == "running"
         opener = saved(home, mock_id)["messages"][0]
         assert (opener["text"], opener["prompted"]) == ("I'm ready. Let's start.", True)
-        store = ChatStore(home / ".study-app" / "chats")
+        store = ChatStore(home / ".deskmate" / "chats")
         done = store.load(mock_id)
         done.meta |= {"state": "done", "score": 7}
         store.save(done)
@@ -568,7 +568,7 @@ async def test_imported_chats_stay_read_only_and_can_be_continued(home):
         {"role": "learner", "text": "Plan my week", "at": "2026-12-01T10:00:00+05:30"},
         {"role": "tutor", "state": "done", "error": "", "parts": [answer]},
     ]
-    ChatStore(home / ".study-app" / "chats").save(imported)
+    ChatStore(home / ".deskmate" / "chats").save(imported)
     FakeClaude.scripts = [[result()]]
     tutor = make_tutor(home)
     with pytest.raises(TutorError):
@@ -623,7 +623,7 @@ async def test_a_paper_only_a_browser_can_get_goes_through_the_papers_page(home,
     reply = FakeClaude.results[0]
     assert reply["is_error"] is True
     text = reply["content"][0]["text"]
-    assert "would not let Study App download this (error 403)" in text
+    assert "would not let Deskmate download this (error 403)" in text
     assert (
         "[Open it on Papers](/papers?link=https%3A%2F%2Fopenreview.net%2Fforum%3Fid%3DYicbFdNTTy)"
         in text
@@ -655,7 +655,7 @@ def _log(home, *entries):
         entry = {"at": f"2026-{day}T10:00:00+05:30", "card": card, "track": "nlp", "result": result}
         lines.append(json.dumps(entry | ({"answer": answer} if answer else {})))
     lines.insert(3, "not json")
-    (home / ".study-app" / "reviews.jsonl").write_text("\n".join(lines) + "\n")
+    (home / ".deskmate" / "reviews.jsonl").write_text("\n".join(lines) + "\n")
 
 
 def test_misses_are_the_cards_still_missed_most_missed_first(home):
@@ -676,7 +676,7 @@ def test_misses_are_the_cards_still_missed_most_missed_first(home):
         ("C4", 1, ""),
     ]
     assert [miss["card"] for miss in reviews.misses(config, date(2026, 11, 20))] == ["C1"]
-    (home / ".study-app" / "reviews.jsonl").unlink()
+    (home / ".deskmate" / "reviews.jsonl").unlink()
     assert reviews.misses(config) == []
 
 
@@ -714,7 +714,7 @@ async def test_a_chat_from_review_starts_with_the_missed_cards(home):
     client = TestClient(
         create_app(home, today=lambda: TODAY),
         base_url="http://127.0.0.1",
-        headers={"X-Study-App": "1"},
+        headers={"X-Deskmate": "1"},
     )
     with client:
         text = "Let's go over the 2 cards I just missed: kv cache and svd."
@@ -740,13 +740,13 @@ async def test_a_chat_from_review_starts_with_the_missed_cards(home):
 
 
 def _with_profile(home, journal=True):
-    config = (home / ".study-app" / "config.toml").read_text()
+    config = (home / ".deskmate" / "config.toml").read_text()
     config = config.replace(
         "[tutor]\n",
         '[tutor]\nabout_me = ["me.md", "notes/pace.md", "missing.md"]\n\n'
         '[activity]\njournal = "journal"\n',
     )
-    (home / ".study-app" / "config.toml").write_text(config)
+    (home / ".deskmate" / "config.toml").write_text(config)
     (home / "me.md").write_text("# Me\n\nResearch-level NLP. Weak on statistics.\n")
     (home / "notes").mkdir()
     front = "---\nname: pace\nmetadata:\n  type: feedback\n---\n\n"
@@ -846,7 +846,7 @@ async def test_the_tutor_saves_the_day_plan_for_today(home):
         ],
     }
     assert "Saved" in FakeClaude.results[0]["content"][0]["text"]
-    saved_plan = json.loads((home / ".study-app" / "days" / "2026-12-10.json").read_text())
+    saved_plan = json.loads((home / ".deskmate" / "days" / "2026-12-10.json").read_text())
     assert (saved_plan["chat"], saved_plan["items"][0]["code"]) == (chat.id, "P1-K1")
 
 
@@ -861,7 +861,7 @@ async def test_a_plan_the_app_cannot_keep_is_explained_to_the_tutor(home):
         in (FakeClaude.results[0]["content"][0]["text"])
     )
     assert chat.messages[-1]["parts"] == []
-    assert not (home / ".study-app" / "days").exists()
+    assert not (home / ".deskmate" / "days").exists()
 
 
 def test_mock_interviews_cannot_plan_the_day(home):
@@ -874,7 +874,7 @@ async def test_a_check_in_chat_plans_the_day_and_does_not_count_as_study(home):
     client = TestClient(
         create_app(home, today=lambda: TODAY),
         base_url="http://127.0.0.1",
-        headers={"X-Study-App": "1"},
+        headers={"X-Deskmate": "1"},
     )
     with client:
         chat = client.post("/api/chats", json={"text": "Plan today", "check_in": True}).json()
@@ -905,7 +905,7 @@ async def test_a_message_the_app_wrote_from_a_button_is_not_study_on_its_own(hom
     client = TestClient(
         create_app(home, today=lambda: TODAY),
         base_url="http://127.0.0.1",
-        headers={"X-Study-App": "1"},
+        headers={"X-Deskmate": "1"},
     )
 
     def studied():
@@ -941,7 +941,7 @@ async def test_reading_a_saved_paper_starts_with_a_message_the_app_wrote(home):
     client = TestClient(
         create_app(home, today=lambda: TODAY),
         base_url="http://127.0.0.1",
-        headers={"X-Study-App": "1"},
+        headers={"X-Deskmate": "1"},
     )
     with client:
         chat = client.post("/api/papers/attention-2017/read").json()

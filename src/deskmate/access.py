@@ -66,9 +66,9 @@ class Access:
             if self.can_write(path):
                 return "ask", ""
             if self._protected(path):
-                return "deny", "Study App never changes files in a .git or .claude folder."
+                return "deny", "Deskmate never changes files in a .git or .claude folder."
             return "deny", "The learner's settings keep that file read-only."
-        return "deny", "That tool is not available in Study App."
+        return "deny", "That tool is not available in Deskmate."
 
     def resolve(self, value: object) -> Path:
         return (self.folder / Path(str(value)).expanduser()).resolve()

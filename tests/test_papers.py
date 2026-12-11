@@ -13,8 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from study_app import papers
-from study_app.papers import PaperError
+from deskmate import papers
+from deskmate.papers import PaperError
 
 # Test PDFs --------------------------------------------------------------------------------------
 
@@ -391,7 +391,7 @@ def test_resolve_keeps_a_pdf_link_without_its_fragment() -> None:
         ("https://arxiv.org/abs/2401.12345/../../etc", "arXiv link doesn't point to a paper"),
         ("https://openreview.net/group?id=ICLR.cc", "OpenReview link doesn't point"),
         ("https://openreview.net/forum", "OpenReview link doesn't point"),
-        ("https://openreview.net/forum?id=../../x", "id Study App doesn't recognize"),
+        ("https://openreview.net/forum?id=../../x", "id Deskmate doesn't recognize"),
     ],
 )
 def test_resolve_refuses_what_is_not_a_paper(source: str, message: str) -> None:
@@ -418,7 +418,7 @@ def test_arxiv_feed_entries() -> None:
 
 def test_arxiv_feed_skips_error_entries_and_refuses_garbage() -> None:
     assert papers._parse_arxiv_feed(_ATOM_ERROR) == []
-    with pytest.raises(PaperError, match="arXiv sent an answer Study App could not read"):
+    with pytest.raises(PaperError, match="arXiv sent an answer Deskmate could not read"):
         papers._parse_arxiv_feed(b"<html>rate limited")
 
 
@@ -702,7 +702,7 @@ def _refused(site: str) -> PaperError:
 
 
 def test_a_refused_download_says_where_a_browser_can_get_it(web: _Web, library: Path) -> None:
-    # OpenReview now asks for a browser check, so its API and its PDFs refuse Study App.
+    # OpenReview now asks for a browser check, so its API and its PDFs refuse Deskmate.
     web.routes["https://api2.openreview.net/"] = _refused("OpenReview")
     web.routes["https://api.openreview.net/"] = _refused("OpenReview")
     web.routes["https://openreview.net/pdf?id=YicbFdNTTy"] = _refused("OpenReview")
@@ -883,14 +883,14 @@ def test_http_get_sends_a_generic_user_agent(monkeypatch: pytest.MonkeyPatch) ->
     opener = _Opener(_Response(b"hello"))
     monkeypatch.setattr(papers, "_OPENER", opener)
     assert papers._http_get("https://example.org/a") == b"hello"
-    assert opener.requests[0].get_header("User-agent") == "study-app"
+    assert opener.requests[0].get_header("User-agent") == "deskmate"
 
 
 @pytest.mark.parametrize(
     ("outcome", "message"),
     [
         (_http_error(404), "arXiv has nothing at that address \\(error 404\\)"),
-        (_http_error(403), "would not let Study App download this .* upload it here"),
+        (_http_error(403), "would not let Deskmate download this .* upload it here"),
         (_http_error(429), "too many requests right now"),
         (_http_error(503), "arXiv is having trouble right now \\(error 503\\)"),
         (_http_error(418), "refused the request \\(error 418\\)"),
@@ -926,7 +926,7 @@ def test_only_web_addresses() -> None:
         papers._http_get("file:///etc/passwd")
     handler = papers._WebOnlyRedirects()
     request = urllib.request.Request("https://example.org/a.pdf")
-    with pytest.raises(PaperError, match="tried to send Study App to a non-web address"):
+    with pytest.raises(PaperError, match="tried to send Deskmate to a non-web address"):
         handler.redirect_request(request, None, 302, "Found", {}, "file:///etc/passwd")
     moved = handler.redirect_request(request, None, 301, "Moved", {}, "https://example.com/b.pdf")
     assert moved.full_url == "https://example.com/b.pdf"

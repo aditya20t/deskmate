@@ -1,7 +1,7 @@
 """The study folder and its settings.
 
 Everything lives in one study folder: the learner's own Markdown files, and the app's settings
-and history in its ``.study-app`` folder. Paths in the settings are relative to the study folder.
+and history in its ``.deskmate`` folder. Paths in the settings are relative to the study folder.
 """
 
 from __future__ import annotations
@@ -14,8 +14,8 @@ from typing import Any
 
 from .cards import DEFAULT_INTERVALS
 
-APP_FOLDER = ".study-app"
-HOME = Path.home() / ".study-app"  # remembers which study folder to open
+APP_FOLDER = ".deskmate"
+HOME = Path.home() / ".deskmate"  # remembers which study folder to open
 PLATFORMS = ("leetcode", "codeforces", "atcoder")
 
 
@@ -128,7 +128,7 @@ def load_config(folder: Path) -> Config:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise ConfigError(
-            f"No settings file at {path}. Run study-app {folder} to set it up."
+            f"No settings file at {path}. Run deskmate {folder} to set it up."
         ) from None
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         raise ConfigError(f"Could not read {path}: {exc}") from exc

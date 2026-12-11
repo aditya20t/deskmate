@@ -32,7 +32,7 @@ def write_text(path: Path, text: str) -> None:
     try:
         mode = target.stat().st_mode & 0o777 if target.exists() else 0o600
         with tempfile.NamedTemporaryFile(
-            "w", encoding="utf-8", newline="", dir=target.parent, prefix=".study-", delete=False
+            "w", encoding="utf-8", newline="", dir=target.parent, prefix=".deskmate-", delete=False
         ) as handle:
             temp_name = handle.name
             handle.write(text)

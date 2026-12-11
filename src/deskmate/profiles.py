@@ -21,7 +21,7 @@ from .files import StudyFileError, write_text
 
 PLATFORMS = ("leetcode", "codeforces", "atcoder")
 
-_USER_AGENT = "study-app"
+_USER_AGENT = "deskmate"
 _TIMEOUT_SECONDS = 20
 _DAYS = 365
 _RECENT_LIMIT = 10

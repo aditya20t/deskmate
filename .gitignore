@@ -9,7 +9,7 @@ dist/
 # Web
 node_modules/
 *.tsbuildinfo
-src/study_app/static/
+src/deskmate/static/
 
 # Personal study data never belongs in this repo
 *.local.toml

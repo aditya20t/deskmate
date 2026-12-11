@@ -1,9 +1,9 @@
 from datetime import date
 
-from study_app.cards import parse_deck
-from study_app.config import load_config, settings_path
-from study_app.plan import parse_plan
-from study_app.workspace import set_up
+from deskmate.cards import parse_deck
+from deskmate.config import load_config, settings_path
+from deskmate.plan import parse_plan
+from deskmate.workspace import set_up
 
 
 def test_the_sample_workspace_works(tmp_path):
@@ -16,7 +16,7 @@ def test_the_sample_workspace_works(tmp_path):
     assert [card.due for card in deck.due(date.today())] == [date.today()] * 3
     assert all(parse_plan(lane.file.read_text(), lane.section) for lane in config.lanes)
     assert config.papers.folder == tmp_path / "papers"
-    assert (tmp_path / ".study-app").stat().st_mode & 0o777 == 0o700
+    assert (tmp_path / ".deskmate").stat().st_mode & 0o777 == 0o700
 
 
 def test_the_sample_never_replaces_existing_files(tmp_path):

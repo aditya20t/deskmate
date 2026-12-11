@@ -301,7 +301,7 @@ class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
-    /** Where a browser can get a PDF that the site wouldn't give Study App. */
+    /** Where a browser can get a PDF that the site wouldn't give Deskmate. */
     readonly saveFrom = "",
   ) {
     super(message);
@@ -320,13 +320,13 @@ async function request<T>(path: string, body?: unknown, method = "POST"): Promis
             method,
             headers: {
               "Content-Type": raw ? "application/octet-stream" : "application/json",
-              "X-Study-App": "1",
+              "X-Deskmate": "1",
             },
             body: raw ? body : JSON.stringify(body),
           },
     );
   } catch {
-    throw new ApiError("Study App isn't running. Start it again in your terminal, then retry.", 0);
+    throw new ApiError("Deskmate isn't running. Start it again in your terminal, then retry.", 0);
   }
   const data: unknown = await response.json().catch(() => null);
   if (!response.ok) {

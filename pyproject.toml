@@ -1,5 +1,5 @@
 [project]
-name = "study-app"
+name = "deskmate"
 version = "0.1.0"
 description = "A local study desk with a tutor, flashcards, mock interviews and papers, on your own files."
 readme = "README.md"
@@ -13,7 +13,7 @@ dependencies = [
 ]
 
 [project.scripts]
-study-app = "study_app.cli:main"
+deskmate = "deskmate.cli:main"
 
 [dependency-groups]
 dev = [
@@ -29,8 +29,8 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/study_app"]
-artifacts = ["src/study_app/static/**"]
+packages = ["src/deskmate"]
+artifacts = ["src/deskmate/static/**"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

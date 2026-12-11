@@ -31,7 +31,7 @@ export function Today() {
   }, []);
 
   useEffect(() => {
-    document.title = "Today - Study App";
+    document.title = "Today - Deskmate";
     // eslint-disable-next-line react-hooks/set-state-in-effect -- state is set after the request
     void load();
   }, [load]);

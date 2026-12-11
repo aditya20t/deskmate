@@ -5,11 +5,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-    <title>Study App</title>
+    <title>Deskmate</title>
     <script>
       // A light or dark mode picked with the top bar button, applied before the page draws.
       try {
-        const theme = localStorage.getItem("study-app:theme");
+        // Settings saved under the app's old name keep working.
+        for (const key of ["theme", "read-aloud"]) {
+          const old = localStorage.getItem(`study-app:${key}`);
+          if (old !== null && localStorage.getItem(`deskmate:${key}`) === null) {
+            localStorage.setItem(`deskmate:${key}`, old);
+          }
+          localStorage.removeItem(`study-app:${key}`);
+        }
+        const theme = localStorage.getItem("deskmate:theme");
         if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
       } catch {}
     </script>

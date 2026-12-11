@@ -10,7 +10,7 @@ const LENGTHS = [15, 30, 45, 60];
 
 export default function Mocks({ mockId }: { mockId: string }) {
   useEffect(() => {
-    document.title = "Mock interviews - Study App";
+    document.title = "Mock interviews - Deskmate";
   }, []);
   if (mockId) {
     return (

@@ -38,7 +38,7 @@ MAX_PDF_BYTES = 60 * 1024 * 1024
 _MAX_API_BYTES = 8 * 1024 * 1024
 _TIMEOUT = 60  # seconds a server may stay silent before we give up
 _DEADLINE = 600  # seconds a whole download may take
-_USER_AGENT = "study-app"
+_USER_AGENT = "deskmate"
 _ARXIV_API = "https://export.arxiv.org/api/query"
 _ARXIV_INTERVAL = 3.0  # arXiv asks API clients for at most one call every 3 seconds
 _OPENREVIEW_APIS = ("https://api2.openreview.net/notes", "https://api.openreview.net/notes")
@@ -64,7 +64,7 @@ _BAD_LINK = (
     "https://arxiv.org/abs/1706.03762), an OpenReview link, or a direct link to a PDF."
 )
 _TOO_LARGE = (
-    f"This PDF is larger than {MAX_PDF_BYTES // 2**20} MB, the most Study App saves. "
+    f"This PDF is larger than {MAX_PDF_BYTES // 2**20} MB, the most Deskmate saves. "
     "Try a smaller copy of the paper."
 )
 
@@ -72,7 +72,7 @@ _TOO_LARGE = (
 class PaperError(Exception):
     """Something went wrong with a paper. The message is shown to the learner.
 
-    save_from is set when a site serves the PDF to a browser but not to Study App (OpenReview
+    save_from is set when a site serves the PDF to a browser but not to Deskmate (OpenReview
     asks for a browser check, for example): the learner can open that address, save the PDF and
     upload it together with the link.
     """
@@ -120,7 +120,7 @@ def resolve(source: str) -> dict:
                 "Use the paper's page, like https://openreview.net/forum?id=YicbFdNTTy."
             )
         if not _OPENREVIEW_ID.fullmatch(ids[0]):
-            raise PaperError("That OpenReview link has an id Study App doesn't recognize.")
+            raise PaperError("That OpenReview link has an id Deskmate doesn't recognize.")
         return {
             "kind": "openreview",
             "id": ids[0],
@@ -158,7 +158,7 @@ class _WebOnlyRedirects(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if urllib.parse.urlsplit(newurl).scheme.lower() not in ("http", "https"):
             raise PaperError(
-                f"{_site(req.full_url)} tried to send Study App to a non-web address, so the "
+                f"{_site(req.full_url)} tried to send Deskmate to a non-web address, so the "
                 "download was stopped. Save the PDF in your browser and upload it here."
             )
         return super().redirect_request(req, fp, code, msg, headers, newurl)
@@ -215,7 +215,7 @@ def _site(url: str) -> str:
 def _too_large(max_bytes: int) -> str:
     if max_bytes == MAX_PDF_BYTES:
         return _TOO_LARGE
-    return "The website sent far more data than expected, so Study App stopped. Try again later."
+    return "The website sent far more data than expected, so Deskmate stopped. Try again later."
 
 
 def _slow_message(site: str) -> str:
@@ -230,7 +230,7 @@ def _status_message(site: str, code: int) -> str:
         )
     if code in (401, 403):
         return (
-            f"{site} would not let Study App download this (error {code}). Open the PDF in "
+            f"{site} would not let Deskmate download this (error {code}). Open the PDF in "
             "your browser, save it, and upload it here."
         )
     if code == 429:
@@ -303,9 +303,7 @@ def _parse_arxiv_feed(data: bytes) -> list[dict]:
     try:
         root = ET.fromstring(data)
     except ET.ParseError:
-        raise PaperError(
-            "arXiv sent an answer Study App could not read. Try again later."
-        ) from None
+        raise PaperError("arXiv sent an answer Deskmate could not read. Try again later.") from None
     entries = []
     for entry in root.findall("a:entry", _ATOM):
         match = re.search(r"arxiv\.org/abs/(.+)$", _child_text(entry, "a:id"))
@@ -357,7 +355,7 @@ def _parse_openreview(data: bytes, note_id: str) -> dict:
     try:
         notes = json.loads(data).get("notes") or []
     except (ValueError, AttributeError):
-        raise PaperError("OpenReview sent an answer Study App could not read.") from None
+        raise PaperError("OpenReview sent an answer Deskmate could not read.") from None
     note = next((n for n in notes if isinstance(n, dict) and n.get("id") == note_id), None)
     if note is None:
         return {}
@@ -393,7 +391,7 @@ def _parse_daily(data: bytes) -> list[dict]:
     except ValueError:
         items = None
     if not isinstance(items, list):
-        raise PaperError("Hugging Face sent an answer Study App could not read. Try again later.")
+        raise PaperError("Hugging Face sent an answer Deskmate could not read. Try again later.")
     papers = []
     for item in items:
         paper = item.get("paper") if isinstance(item, dict) else None
@@ -525,7 +523,7 @@ def add_paper(
         data = _require_pdf(upload, uploaded=True)
         ref = {"kind": "pdf", "id": _digest(data), "pdfUrl": "", "pageUrl": ""}
         if source:
-            # The PDF the learner saved from a link Study App couldn't download, so the paper
+            # The PDF the learner saved from a link Deskmate couldn't download, so the paper
             # keeps that link and adding the link again finds it.
             linked = resolve(source)
             ref = {**linked, "id": linked["id"] or ref["id"]}
@@ -746,7 +744,7 @@ def _open_pdf(source: Path | bytes) -> Iterator[pdfium.PdfDocument]:
         yield document
     except pdfium.PdfiumError:
         raise PaperError(
-            "Part of this PDF is damaged, so Study App could not read it. "
+            "Part of this PDF is damaged, so Deskmate could not read it. "
             "Try downloading it again, or upload a different copy."
         ) from None
     finally:

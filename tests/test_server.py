@@ -8,7 +8,7 @@ import pypdfium2 as pdfium
 import pytest
 from fastapi.testclient import TestClient
 
-from study_app import (
+from deskmate import (
     accounts,
     days,
     grading,
@@ -19,13 +19,13 @@ from study_app import (
     server,
     voice,
 )
-from study_app.chats import Chat, ChatStore
-from study_app.config import load_config
-from study_app.server import create_app
-from study_app.tutor_prompt import study_snapshot
+from deskmate.chats import Chat, ChatStore
+from deskmate.config import load_config
+from deskmate.server import create_app
+from deskmate.tutor_prompt import study_snapshot
 
 TODAY = date(2026, 12, 10)
-HEADERS = {"X-Study-App": "1"}
+HEADERS = {"X-Deskmate": "1"}
 
 CARDS = """# Deck
 
@@ -85,8 +85,8 @@ end = 2026-12-13
 
 @pytest.fixture
 def home(tmp_path):
-    (tmp_path / ".study-app").mkdir()
-    (tmp_path / ".study-app" / "config.toml").write_text(CONFIG)
+    (tmp_path / ".deskmate").mkdir()
+    (tmp_path / ".deskmate" / "config.toml").write_text(CONFIG)
     (tmp_path / "cards.md").write_text(CARDS)
     (tmp_path / "plan.md").write_text(PLAN)
     (tmp_path / "books").mkdir()
@@ -194,7 +194,7 @@ def test_library_serves_only_configured_modules(client):
     found = client.get("/api/lanes/dsa/library/02")
     assert found.headers["content-type"] == "application/pdf"
     assert found.headers["content-disposition"].startswith("inline")
-    for ref in ("09", "*", "..%2F..%2F.study-app%2Fconfig"):
+    for ref in ("09", "*", "..%2F..%2F.deskmate%2Fconfig"):
         assert client.get(f"/api/lanes/dsa/library/{ref}").status_code == 404
 
 
@@ -216,7 +216,7 @@ def test_a_missing_file_is_explained_not_hidden(client, home):
 
 
 def test_config_mistakes_are_reported(client, home):
-    (home / ".study-app" / "config.toml").write_text('[deck]\nfile = "cards.md"\nintervals = []\n')
+    (home / ".deskmate" / "config.toml").write_text('[deck]\nfile = "cards.md"\nintervals = []\n')
     response = client.get("/api/today")
     assert response.status_code == 500
     assert "intervals" in response.json()["detail"]
@@ -251,7 +251,7 @@ def test_missing_tool_gets_an_install_link(monkeypatch):
 def test_a_rating_keeps_the_typed_answer(client, home):
     body = {"seen": "Box: 1 | Due: 2026-11-22", "correct": False, "answer": " about 1 "}
     client.post("/api/review/C1", json=body)
-    entry = json.loads((home / ".study-app" / "reviews.jsonl").read_text().splitlines()[-1])
+    entry = json.loads((home / ".deskmate" / "reviews.jsonl").read_text().splitlines()[-1])
     assert (entry["card"], entry["result"], entry["answer"]) == ("C1", "missed", "about 1")
 
 
@@ -285,7 +285,7 @@ def test_a_failed_check_is_reported(client, monkeypatch):
 def _save_chat(home, title, kind="chat", meta=None, messages=()):
     chat = Chat.new(title, kind, meta)
     chat.messages = list(messages)
-    ChatStore(home / ".study-app" / "chats").save(chat)
+    ChatStore(home / ".deskmate" / "chats").save(chat)
     return chat
 
 
@@ -366,7 +366,7 @@ def test_progress_counts_each_kind_of_study(client, home, monkeypatch):
 
 
 def test_progress_reads_journal_notes_and_daily_logs(client, home):
-    config = home / ".study-app" / "config.toml"
+    config = home / ".deskmate" / "config.toml"
     config.write_text(CONFIG + '\n[activity]\njournal = "journal"\nlogs = ["prep/LOG.md"]\n')
     (home / "journal").mkdir()
     (home / "journal" / "2026-12-08-attention.md").write_text("# notes")
@@ -422,7 +422,7 @@ def test_a_paper_a_site_refuses_can_be_saved_in_the_browser_and_uploaded(client,
     response = client.post("/api/papers", json={"source": link})
     assert response.status_code == 422
     assert response.json() == {
-        "detail": "OpenReview would not let Study App download this (error 403). "
+        "detail": "OpenReview would not let Deskmate download this (error 403). "
         "Open the PDF in your browser, save it, and upload it here.",
         "saveFrom": "https://openreview.net/pdf?id=YicbFdNTTy",
     }
@@ -478,7 +478,7 @@ def test_paper_lists_outlive_a_restart(home, monkeypatch):
         app = TestClient(create_app(home, today=lambda: TODAY), base_url="http://127.0.0.1")
         assert app.get("/api/papers/trending").json()[0]["title"] == "Kept"
     assert len(calls) == 1
-    kept = home / ".study-app" / "cache" / "papers-trending.json"
+    kept = home / ".deskmate" / "cache" / "papers-trending.json"
     assert stat.S_IMODE(kept.stat().st_mode) == 0o600
 
 
@@ -514,7 +514,7 @@ def test_a_paper_continues_the_newest_chat_it_was_read_in(client, home):
     reply = {"role": "tutor", "state": "done", "error": "", "parts": [saved]}
     later = _save_chat(home, "KV cache", messages=[{"role": "learner", "text": "hi"}, reply])
     later.updated = "2099-01-01T00:00:00+00:00"  # newer than the paper session
-    ChatStore(home / ".study-app" / "chats").save(later)
+    ChatStore(home / ".deskmate" / "chats").save(later)
     assert client.get("/api/papers").json()[0]["chat"] == later.id
 
 
@@ -532,7 +532,7 @@ LEETCODE_PLAN = (
 @pytest.fixture
 def leetcode(home, monkeypatch):
     """A LeetCode profile in the settings, and a stand-in for LeetCode that records each request."""
-    config = home / ".study-app" / "config.toml"
+    config = home / ".deskmate" / "config.toml"
     config.write_text(config.read_text() + '\n[profiles]\nleetcode = "alice"\n')
     (home / "plan.md").write_text(LEETCODE_PLAN)
     site = {"accepted": [], "requests": 0}

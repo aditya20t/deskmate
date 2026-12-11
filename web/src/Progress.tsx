@@ -57,7 +57,7 @@ export default function Progress() {
   }, []);
 
   useEffect(() => {
-    document.title = "Progress - Study App";
+    document.title = "Progress - Deskmate";
     // eslint-disable-next-line react-hooks/set-state-in-effect -- state is set after the request
     void load();
     void loadCoding();

@@ -9,8 +9,8 @@ from datetime import date, datetime, time, timedelta
 
 import pytest
 
-from study_app import profiles
-from study_app.profiles import coding_stats, problem_key, solved_problems
+from deskmate import profiles
+from deskmate.profiles import coding_stats, problem_key, solved_problems
 
 TODAY = date.today()
 LEETCODE_API = "https://leetcode.com/graphql"
@@ -541,12 +541,12 @@ def test_http_sends_only_what_it_must(monkeypatch):
 
     (get, get_timeout), (post, _) = sent
     assert get.get_method() == "GET" and get.data is None
-    assert get.header_items() == [("User-agent", "study-app")]
+    assert get.header_items() == [("User-agent", "deskmate")]
     assert get_timeout == 20
     assert post.get_method() == "POST"
     assert json.loads(post.data) == {"query": "q"}
     assert dict(post.header_items()) == {
-        "User-agent": "study-app",
+        "User-agent": "deskmate",
         "Referer": "https://example.com/",
         "Content-type": "application/json",
     }

@@ -30,7 +30,7 @@ export function Review() {
   }, []);
 
   useEffect(() => {
-    document.title = "Review - Study App";
+    document.title = "Review - Deskmate";
     // eslint-disable-next-line react-hooks/set-state-in-effect -- state is set after the request
     void load();
   }, [load]);
