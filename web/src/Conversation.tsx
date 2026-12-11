@@ -134,6 +134,8 @@ export function Conversation({ id, home }: ConversationProps) {
         sending={sending}
         hint={lastQuestion}
         send={(text, voice) => talk(() => api.send(id, text, voice))}
+        updateToday={() => talk(() => api.send(id, UPDATE_TODAY, undefined, true))}
+        wrapUp={() => talk(() => api.wrapUp(id))}
         stop={() => act(() => api.stop(id)).then(() => undefined)}
         start={() => talk(() => api.startMock(id))}
         continueChat={async () => {
@@ -202,6 +204,8 @@ interface FootProps {
   sending: boolean;
   hint: string;
   send: (text: string, voice?: Delivery) => Promise<void>;
+  updateToday: () => Promise<void>;
+  wrapUp: () => Promise<void>;
   stop: () => Promise<void>;
   start: () => Promise<void>;
   continueChat: () => Promise<void>;
@@ -256,8 +260,8 @@ function Foot(props: FootProps) {
       </div>
     );
   }
-  // A planning chat has one job, and a mock interview its own way to end.
-  const study = chat.kind !== "mock" && !chat.meta.checkIn;
+  // Planning the day and looking back have one job each, and a mock interview its own end.
+  const study = chat.kind !== "mock" && !chat.meta.checkIn && !chat.meta.lookBack;
   const answered = chat.messages.some(
     (message) => message.role === "tutor" && message.state === "done",
   );
@@ -275,10 +279,10 @@ function Foot(props: FootProps) {
         study &&
         answered && (
           <>
-            <button type="button" disabled={busy} onClick={() => void props.send(UPDATE_TODAY)}>
+            <button type="button" disabled={busy} onClick={() => void props.updateToday()}>
               Update today's plan
             </button>
-            <button type="button" disabled={busy} onClick={() => void props.send(WRAP_UP)}>
+            <button type="button" disabled={busy} onClick={() => void props.wrapUp()}>
               Wrap up and save
             </button>
           </>
@@ -292,12 +296,6 @@ const UPDATE_TODAY =
   "Update today's plan with what we've agreed here. Keep what's already on it unless I said " +
   "otherwise, and tick any task I've finished. If I have no plan for today yet, ask how much " +
   "time I have first.";
-
-const WRAP_UP =
-  "Let's wrap up this session. Add review cards for anything we haven't carded yet, save a " +
-  "short journal entry if my study folder keeps one, update my next step, and tick any task " +
-  "on today's plan that we finished. If you learned something lasting about how I learn or " +
-  "what I keep getting wrong, add it to my profile notes.";
 
 function Briefing({
   chat,

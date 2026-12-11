@@ -34,7 +34,7 @@ from claude_agent_sdk import (
     get_session_info,
 )
 
-from . import accounts, claude_history, reviews, tutor_tools
+from . import accounts, claude_history, lookback, reviews, tutor_tools, wrapup
 from .access import TOOLS, Access, describe_change
 from .cards import parse_deck
 from .chats import Chat, ChatStore, now, title_for
@@ -42,6 +42,7 @@ from .config import Config
 from .files import StudyFileError, read_text
 from .tutor_prompt import (
     CHECK_IN_GUIDE,
+    LOOK_BACK_GUIDE,
     MOCK_TYPES,
     learner_profile,
     study_snapshot,
@@ -353,6 +354,27 @@ class Tutor:
             raise TutorError("This interview is over. Start a new mock to practise again.")
         return self._send(chat, text, voice, prompted)
 
+    def wrap_up(self, chat_id: str) -> Chat:
+        """Ask the tutor to wrap the session up: review cards, a journal entry, the next step."""
+        chat = self.chat(chat_id)
+        if chat.read_only or chat.kind not in ("chat", "paper"):
+            raise TutorError("Only a study chat can be wrapped up.")
+        return self._send(chat, wrapup.request(chat, self.today()), None, True, wraps=True)
+
+    def skip_wrap(self, chat_id: str) -> None:
+        """Take a session off Today's list of ones to wrap up, without wrapping it up."""
+        chat = self.chat(chat_id)
+        chat.meta["wrapped"] = len(chat.messages)
+        self._store().save(chat)
+
+    def look_back_cycle(self) -> str:
+        """The cycle Today offers to look back at now."""
+        config = self._config()
+        due = lookback.due(config, self.today(), ChatStore(config.chats).list())
+        if due is None:
+            raise TutorError("No cycle is ending now, so there is nothing to look back at yet.")
+        return str(due["name"])
+
     def create_mock(
         self, kind: str, focus: str, minutes: int, source: str = "", brief: str = ""
     ) -> Chat:
@@ -445,8 +467,15 @@ class Tutor:
         return ChatStore(self._config().chats)
 
     def _send(
-        self, chat: Chat, text: str, voice: dict[str, Any] | None, prompted: bool = False
+        self,
+        chat: Chat,
+        text: str,
+        voice: dict[str, Any] | None,
+        prompted: bool = False,
+        *,
+        wraps: bool = False,
     ) -> Chat:
+        """Send a message. ``wraps`` says it wraps the session up, as /wrap does too."""
         if chat.id in self._turns:
             raise TutorError("The tutor is still answering. Wait, or press Stop first.")
         config = self._config()
@@ -463,6 +492,8 @@ class Tutor:
         prompt = self._prompt(config, chat, text, voice)
         reply: dict[str, Any] = {"role": "tutor", "state": "running", "parts": [], "error": ""}
         chat.messages += [learner, reply]
+        if wraps or wrapup.wraps(text):
+            chat.meta["wrapped"] = len(chat.messages)
         chat.touch()
         self._store().save(chat)
         turn = Turn(self, chat, reply, config)
@@ -492,7 +523,8 @@ class Tutor:
             chat.meta["profile"] = seen
             if profile:
                 blocks.append(f"<learner_profile>\n{profile}\n</learner_profile>")
-        snapshot = study_snapshot(config, self.today(), chat.id)
+        looking_back = bool(chat.meta.get("lookBack"))
+        snapshot = study_snapshot(config, self.today(), chat.id, looking_back=looking_back)
         if snapshot != chat.snapshot:
             chat.snapshot = snapshot
             blocks.append(f"<study_snapshot>\n{snapshot}\n</study_snapshot>")
@@ -500,6 +532,9 @@ class Tutor:
             blocks.append(f"<paper>\n{_paper_context(config, chat)}\n</paper>")
         if chat.meta.get("checkIn") and not chat.messages:
             blocks.append(f"<check_in>\n{CHECK_IN_GUIDE}</check_in>")
+        if chat.meta.get("lookBack") and not chat.messages:
+            facts = "\n".join(lookback.describe(config, chat.meta["lookBack"], self.today()))
+            blocks.append(f"<look_back>\n{LOOK_BACK_GUIDE}\n{facts}\n</look_back>")
         if chat.meta.get("cards") and not chat.messages:
             missed = _missed_cards(config, chat.meta["cards"])
             if missed:

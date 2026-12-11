@@ -7,7 +7,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from . import days, reviews
+from . import days, lookback, reviews
 from .cards import parse_deck
 from .chats import Chat, ChatStore
 from .config import Config
@@ -296,10 +296,30 @@ Plan the learner's day with them, so they study a little every day instead of fa
 """
 
 
-def study_snapshot(config: Config, today: date, chat_id: str = "") -> str:
+LOOK_BACK_GUIDE = """\
+Look back at this cycle of study with the learner, then set up the next one. Keep it a short
+conversation, not a report:
+1. Open with the facts below and the study snapshot, in three or four lines: study days and the
+   longest gap, day plans kept, reviews and the cards missed most, mock scores, and where each lane
+   stands. Read their progress file and the cycle's journal entries if the folder keeps them. Say
+   it plainly, without praise padding or guilt. Then ask one question: what helped, and what got
+   in the way. Wait for the answer.
+2. Propose the next cycle in a few bullets: what to keep, what to cut or move, a pace that fits
+   the days they actually studied rather than the days they hoped to, and the first thing to do.
+   Carry over unfinished work by priority, never all of it.
+3. When they agree, propose the edits: the status and next-step lines in their progress file, and
+   their profile notes if a habit changes. Don't plan today here: the daily check-in does that.
+   If the cycle dates should move, say what to change in the settings instead of editing them.
+What happened in the cycle:"""
+
+
+def study_snapshot(
+    config: Config, today: date, chat_id: str = "", *, looking_back: bool = False
+) -> str:
     """Summarize the plan in a few lines, so the tutor knows where the learner stands.
 
-    chat_id is the chat it is for, so mock interviews set up in that chat can say so.
+    chat_id is the chat it is for, so mock interviews set up in that chat can say so;
+    looking_back says that chat is a cycle's look-back, which needs no reminder of itself.
     """
     lines = [f"Today is {today:%A}, {today.isoformat()}."]
     phase = config.phase(today)
@@ -319,9 +339,23 @@ def study_snapshot(config: Config, today: date, chat_id: str = "") -> str:
         shared = ", ".join(str(path) for path in config.tutor.also_read)
         lines.append(f"Also shared, read-only: {shared}")
     lines += days.describe(days.check_in(config, today))
+    if not looking_back:
+        lines += _look_back_line(config, today)
     lines += _missed_lines(config, today)
     lines += _mock_lines(config, chat_id)
     return "\n".join(lines)
+
+
+def _look_back_line(config: Config, today: date) -> list[str]:
+    """A cycle look-back waiting on Today, so a check-in can mention it."""
+    due = lookback.due(config, today, ChatStore(config.chats).list())
+    if due is None:
+        return []
+    when = f"ended {due['end']}" if due["daysLeft"] < 0 else f"ends {due['end']}"
+    return [
+        f"{due['name']} {when}. Today offers a look-back at it with you, not done yet; mention "
+        "it once if it fits."
+    ]
 
 
 def _missed_lines(config: Config, today: date) -> list[str]:

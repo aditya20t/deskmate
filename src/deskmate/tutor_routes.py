@@ -36,11 +36,13 @@ class NewChat(BaseModel):
     cards: list[CardId] = Field(default=[], max_length=50)  # just missed in Review, to go over
     check_in: bool = False  # planning the day, from Today
     prompted: bool = False  # the app wrote the text, from a button, so it isn't study on its own
+    look_back: bool = False  # looking back at the cycle that is ending, from Today
 
 
 class NewMessage(BaseModel):
     text: Text
     voice: Voice | None = None
+    prompted: bool = False
 
 
 class Answer(BaseModel):
@@ -71,6 +73,8 @@ def tutor_router(tutor: Tutor, streams: Streams) -> APIRouter:
             meta["cards"] = list(dict.fromkeys(message.cards))
         if message.check_in:
             meta["checkIn"] = True
+        if message.look_back:
+            meta["lookBack"] = _act(tutor.look_back_cycle)
         return _view(
             tutor, _act(lambda: tutor.start(message.text, meta=meta, prompted=message.prompted))
         )
@@ -82,7 +86,18 @@ def tutor_router(tutor: Tutor, streams: Streams) -> APIRouter:
     @router.post("/chats/{chat_id}/messages")
     async def send_message(chat_id: str, message: NewMessage) -> dict[str, Any]:
         voice = message.voice.model_dump() if message.voice else None
-        return _view(tutor, _act(lambda: tutor.send(chat_id, message.text, voice)))
+        return _view(
+            tutor, _act(lambda: tutor.send(chat_id, message.text, voice, message.prompted))
+        )
+
+    @router.post("/chats/{chat_id}/wrap-up")
+    async def wrap_up(chat_id: str) -> dict[str, Any]:
+        return _view(tutor, _act(lambda: tutor.wrap_up(chat_id)))
+
+    @router.post("/chats/{chat_id}/wrap-up/skip")
+    async def skip_wrap_up(chat_id: str) -> dict[str, bool]:
+        _act(lambda: tutor.skip_wrap(chat_id))
+        return {"ok": True}
 
     @router.get("/chats/{chat_id}/live")
     async def follow_chat(chat_id: str) -> StreamingResponse:
@@ -208,4 +223,5 @@ _PUBLIC = (
     *("type", "focus", "minutes", "state", "started", "finished", "score"),  # a mock's
     *("paper", "title"),  # a paper chat's
     "checkIn",  # planning the day
+    "lookBack",  # looking back at a cycle
 )

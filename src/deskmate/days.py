@@ -69,6 +69,13 @@ def check_in(config: Config, today: date) -> dict[str, Any]:
     }
 
 
+def plans(config: Config, first: date, last: date) -> list[dict[str, Any]]:
+    """Every plan made from ``first`` to ``last``, oldest first, each with its status."""
+    solved = solved_problems(config)
+    found = (load_plan(config, first + timedelta(days=n)) for n in range((last - first).days + 1))
+    return [_with_status(config, plan, solved) for plan in found if plan]
+
+
 def studied_days(config: Config, first: date, last: date) -> set[date]:
     """Days with any study: reviews, tutor or mock messages, notes, log rows, coding practice."""
     counts = activity(config, first, last)

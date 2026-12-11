@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  api,
-  errorText,
   type Account,
+  api,
   type CheckIn,
   type DayPlan,
+  errorText,
   type Lane,
+  type LookBack,
   type PlanItem,
   type Resource,
   type TodayData,
 } from "./api";
-import { count, longDay, shortDay, weekdayName } from "./dates";
+import { chatTime, count, longDay, shortDay, weekdayName } from "./dates";
 import { useLive } from "./live";
 import { mockName } from "./mockTypes";
 import { Check, Inline } from "./Markdown";
@@ -83,6 +84,15 @@ export function Today() {
         check={data.checkIn}
         onTick={(plan) => setData({ ...data, checkIn: { ...data.checkIn, plan } })}
       />
+      {data.unwrapped.length > 0 && (
+        <UnwrappedPanel
+          sessions={data.unwrapped}
+          onSkip={(id) =>
+            setData({ ...data, unwrapped: data.unwrapped.filter((session) => session.id !== id) })
+          }
+        />
+      )}
+      {data.lookBack && <LookBackPanel due={data.lookBack} />}
       <ReviewPanel
         reviews={data.reviews}
         newCards={data.newCards}
@@ -360,6 +370,122 @@ function daysLeft(days: number): string {
   return days === 0 ? "last day" : `${count(days, "day")} left`;
 }
 
+/** Sessions left without a wrap-up, so their cards and notes still get saved. */
+function UnwrappedPanel({
+  sessions,
+  onSkip,
+}: {
+  sessions: TodayData["unwrapped"];
+  onSkip: (id: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  // Wrapping up happens in the chat, where the tutor's changes wait for approval.
+  const act = async (id: string, wrap: boolean) => {
+    setBusy(true);
+    try {
+      if (wrap) {
+        await api.wrapUp(id);
+        navigate(`/tutor/${id}`);
+        return;
+      }
+      await api.skipWrapUp(id);
+      onSkip(id);
+      setError("");
+    } catch (problem) {
+      setError(errorText(problem));
+    }
+    setBusy(false);
+  };
+
+  return (
+    <section className="panel unwrapped" aria-labelledby="unwrapped-heading">
+      <div className="panel-summary">
+        <h2 id="unwrapped-heading">Not wrapped up yet</h2>
+        <p>Wrapping up saves review cards, a journal entry and your next step.</p>
+      </div>
+      <ul>
+        {sessions.map((session) => (
+          <li key={session.id}>
+            <Link to={`/tutor/${session.id}`} className="unwrapped-title">
+              {session.title}
+            </Link>
+            <time dateTime={session.updated}>{chatTime(session.updated)}</time>
+            <div className="unwrapped-actions">
+              <button type="button" disabled={busy} onClick={() => void act(session.id, true)}>
+                Wrap up
+              </button>
+              <button
+                type="button"
+                className="quiet"
+                disabled={busy}
+                onClick={() => void act(session.id, false)}
+              >
+                Skip
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+      {error && (
+        <p className="inline-problem" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** A cycle ending, to look back at with the tutor and set the next one's pace. */
+function LookBackPanel({ due }: { due: LookBack }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const open = async () => {
+    setBusy(true);
+    try {
+      const chat =
+        due.chat ||
+        (
+          await api.startChat(`Let's look back at ${due.name}.`, {
+            look_back: true,
+            prompted: true,
+          })
+        ).id;
+      navigate(`/tutor/${chat}`);
+    } catch (problem) {
+      setError(errorText(problem));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="panel action-panel" aria-labelledby="look-back-heading">
+      <div className="panel-summary">
+        <h2 id="look-back-heading">{cycleEnd(due)}</h2>
+        <p>
+          Look back at it with the tutor: what worked, what slipped
+          {due.next ? `, and the pace for ${due.next}.` : ", and what comes next."}
+        </p>
+      </div>
+      <button type="button" disabled={busy} onClick={() => void open()}>
+        {due.chat ? "Continue" : "Look back"}
+      </button>
+      {error && (
+        <p className="inline-problem" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function cycleEnd({ name, daysLeft, end }: LookBack): string {
+  if (daysLeft === 0) return `${name} ends today`;
+  return `${name} ${daysLeft > 0 ? "ends" : "ended on"} ${weekdayName(end)}`;
+}
+
 /** Reviews, for any time. The day's plan holds the page's one main action. */
 function ReviewPanel({
   reviews,
@@ -372,8 +498,8 @@ function ReviewPanel({
   planned: boolean;
 }) {
   return (
-    <section className="panel review-panel" aria-labelledby="review-heading">
-      <div className="review-summary">
+    <section className="panel action-panel" aria-labelledby="review-heading">
+      <div className="panel-summary">
         <h2 id="review-heading">
           {reviews.due > 0 ? `${count(reviews.due, "card")} to review` : "Reviews are done"}
         </h2>

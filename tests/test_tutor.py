@@ -3,7 +3,7 @@
 import asyncio
 import json
 import stat
-from datetime import date
+from datetime import date, datetime, timedelta
 from typing import Any, ClassVar
 
 import pytest
@@ -18,13 +18,13 @@ from claude_agent_sdk import (
 )
 from fastapi.testclient import TestClient
 
-from deskmate import days, papers, reviews, tutor_tools
+from deskmate import days, papers, reviews, tutor_tools, wrapup
 from deskmate import tutor as tutor_module
 from deskmate.chats import Chat, ChatStore
 from deskmate.config import load_config
 from deskmate.server import create_app
 from deskmate.tutor import ChatNotFound, Tutor, TutorError
-from deskmate.tutor_prompt import CHECK_IN_GUIDE, study_snapshot
+from deskmate.tutor_prompt import CHECK_IN_GUIDE, LOOK_BACK_GUIDE, study_snapshot
 
 TODAY = date(2026, 12, 10)
 
@@ -1013,3 +1013,99 @@ def test_today_s_items_start_their_chat_once(home):
         assert client.get("/api/today").json()["checkIn"]["plan"]["items"][0]["chat"] == ""
         second = client.post("/api/today/plan/0/start").json()["chat"]
         assert second != first
+
+
+def api(home) -> TestClient:
+    return TestClient(
+        create_app(home, today=lambda: TODAY),
+        base_url="http://127.0.0.1",
+        headers={"X-Deskmate": "1"},
+    )
+
+
+def settle(client: TestClient, chat_id: str) -> dict[str, Any]:
+    with client.stream("GET", f"/api/chats/{chat_id}/live") as live:
+        frames = [json.loads(line[6:]) for line in live.iter_lines() if line.startswith("data: ")]
+    return frames[-1]
+
+
+def test_a_session_is_wrapped_up_or_skipped_from_today(home):
+    FakeClaude.scripts = [[*stream("ok"), result()] for _ in range(6)]
+    with api(home) as client:
+        chat = client.post("/api/chats", json={"text": "What is a KV cache?"}).json()
+        settle(client, chat["id"])
+        client.post(f"/api/chats/{chat['id']}/messages", json={"text": "Why only K and V?"})
+        settle(client, chat["id"])
+        assert wrapup.needs_wrap(make_tutor(home).chat(chat["id"]))
+        wrapped = client.post(f"/api/chats/{chat['id']}/wrap-up").json()
+        assert wrapped["messages"][-2]["text"] == wrapup.WRAP_UP
+        assert wrapped["messages"][-2]["prompted"] is True
+        settle(client, chat["id"])
+        assert FakeClaude.prompts[-1].endswith(wrapup.WRAP_UP)
+        assert not wrapup.needs_wrap(make_tutor(home).chat(chat["id"]))
+
+        other = client.post("/api/chats", json={"text": "Explain RoPE"}).json()
+        settle(client, other["id"])
+        client.post(f"/api/chats/{other['id']}/messages", json={"text": "/wrap"})
+        settle(client, other["id"])
+        assert not wrapup.needs_wrap(make_tutor(home).chat(other["id"]))
+        client.post(f"/api/chats/{other['id']}/messages", json={"text": "One more thing"})
+        settle(client, other["id"])
+        client.post(f"/api/chats/{other['id']}/messages", json={"text": "And this"})
+        settle(client, other["id"])
+        assert wrapup.needs_wrap(make_tutor(home).chat(other["id"]))
+        assert client.post(f"/api/chats/{other['id']}/wrap-up/skip").json() == {"ok": True}
+        assert not wrapup.needs_wrap(make_tutor(home).chat(other["id"]))
+
+
+def test_today_lists_sessions_left_without_a_wrap_up(home):
+    store = ChatStore(home / ".deskmate" / "chats")
+    left = Chat.new("Sliding window")
+    said = {"role": "learner", "text": "x", "at": "2026-12-09T20:00:00+05:30"}
+    left.messages = [said, said]
+    left.updated = (datetime.now().astimezone() - timedelta(hours=3)).isoformat()
+    store.save(left)
+    with api(home) as client:
+        today = client.get("/api/today").json()
+    assert today["unwrapped"] == [
+        {"id": left.id, "title": "Sliding window", "updated": left.updated}
+    ]
+    assert today["lookBack"] is None
+
+
+def test_mocks_and_imported_chats_are_not_wrapped_up(home):
+    mock = make_tutor(home).create_mock("concept", "Attention", 30)
+    with api(home) as client:
+        refused = client.post(f"/api/chats/{mock.id}/wrap-up")
+    assert (refused.status_code, refused.json()["detail"]) == (
+        409,
+        "Only a study chat can be wrapped up.",
+    )
+
+
+def test_the_look_back_chat_gets_the_cycle_in_numbers(home):
+    settings = home / ".deskmate" / "config.toml"
+    plain = settings.read_text()
+    with api(home) as client:
+        refused = client.post("/api/chats", json={"text": "Look back", "look_back": True})
+        assert refused.json()["detail"].startswith("No cycle is ending now")
+        phases = '\n[[phases]]\nname = "Cycle 1"\nstart = 2026-11-30\nend = 2026-12-12\n'
+        settings.write_text(plain + phases)
+        assert client.get("/api/today").json()["lookBack"]["daysLeft"] == 2
+        assert "Cycle 1 ends 2026-12-12. Today offers a look-back" in study_snapshot(
+            load_config(home), TODAY
+        )
+        FakeClaude.scripts = [[*stream("How did it go?"), result()]]
+        body = {"text": "Let's look back at Cycle 1.", "look_back": True, "prompted": True}
+        chat = client.post("/api/chats", json=body).json()
+        assert chat["meta"] == {"lookBack": "Cycle 1"}
+        settle(client, chat["id"])
+        assert client.get("/api/today").json()["lookBack"]["chat"] == chat["id"]
+        prompt = FakeClaude.prompts[0]
+        assert f"<look_back>\n{LOOK_BACK_GUIDE}\nLooking back at Cycle 1, Mon 11-30" in prompt
+        assert "Today offers a look-back" not in prompt  # this is the look-back
+        FakeClaude.scripts = [[*stream("Noted"), result()]]
+        client.post(f"/api/chats/{chat['id']}/messages", json={"text": "Work got busy"})
+        settle(client, chat["id"])
+        assert client.get("/api/today").json()["lookBack"] is None
+        assert not wrapup.needs_wrap(make_tutor(home).chat(chat["id"]))

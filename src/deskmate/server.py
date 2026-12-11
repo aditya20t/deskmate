@@ -8,7 +8,7 @@ import re
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StringConstraints
 
-from . import accounts, days, grading, papers, profiles, reviews, voice
+from . import accounts, days, grading, lookback, papers, profiles, reviews, voice, wrapup
 from .cards import parse_deck
 from .chats import Chat, ChatStore
 from .config import Config, ConfigError, LaneConfig, load_config
@@ -152,6 +152,8 @@ def create_app(folder: Path, today: Callable[[], date] = date.today) -> FastAPI:
                 if chat.kind == "mock" and chat.meta.get("state") in {"ready", "running"}
             ],
             "newCards": _new_cards(chats, day),
+            "unwrapped": wrapup.unwrapped(chats, datetime.now().astimezone()),
+            "lookBack": lookback.due(current, day, chats),
         }
 
     @app.get("/api/review")
