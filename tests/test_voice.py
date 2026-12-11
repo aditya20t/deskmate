@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from study_app import voice
+from deskmate import voice
 
 
 def wav(samples: np.ndarray, rate: int = voice.RATE, channels: int = 1) -> bytes:

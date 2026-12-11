@@ -1,6 +1,6 @@
 """Study days: which days had study, each day's plan, and the check-in that opens Today.
 
-A day's plan is made with the tutor and kept in ``.study-app/days/YYYY-MM-DD.json``. An item that
+A day's plan is made with the tutor and kept in ``.deskmate/days/YYYY-MM-DD.json``. An item that
 points at a lane item or at reviews ticks itself as the work gets done; a free task is ticked by
 the learner. A new plan carries over what mattered from the last one instead of adding up
 everything missed, and each carried item remembers the day it was first planned.

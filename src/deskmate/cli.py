@@ -1,4 +1,4 @@
-"""The ``study-app`` command."""
+"""The ``deskmate`` command."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ import uvicorn
 from .config import ConfigError, load_config
 from .live import Streams
 from .server import STATIC, create_app
-from .workspace import remember, remembered, set_up
+from .workspace import OLD_NAME, move_old_folders, remember, remembered, set_up
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8321
@@ -24,7 +24,7 @@ DEFAULT_PORT = 8321
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        prog="study-app", description="Open your study desk in the browser."
+        prog="deskmate", description="Open your study desk in the browser."
     )
     parser.add_argument(
         "folder",
@@ -36,27 +36,28 @@ def main() -> None:
     parser.add_argument("--no-open", action="store_true", help="do not open the browser")
     args = parser.parse_args()
 
-    folder = args.folder.expanduser().resolve() if args.folder else remembered()
+    chosen = args.folder.expanduser().resolve() if args.folder else None
+    for path in move_old_folders(chosen):
+        print(f"Moved {path.with_name(OLD_NAME)} to {path.name}, the app's new name")
+    folder = chosen or remembered()
     if folder is None:
-        sys.exit("study-app: choose your study folder, for example: study-app ~/study")
+        sys.exit("deskmate: choose your study folder, for example: deskmate ~/study")
     if folder.exists() and not folder.is_dir():
-        sys.exit(f"study-app: {folder} is a file, not a folder.")
+        sys.exit(f"deskmate: {folder} is a file, not a folder.")
     for path in set_up(folder):
         print(f"Created {path}")
     try:
         load_config(folder)
     except ConfigError as exc:
-        sys.exit(f"study-app: {exc}")
+        sys.exit(f"deskmate: {exc}")
     if not (STATIC / "index.html").is_file():
-        sys.exit(
-            "study-app: the web page is not built. Run: cd web && npm install && npm run build"
-        )
+        sys.exit("deskmate: the web page is not built. Run: cd web && npm install && npm run build")
     if _port_in_use(args.port):
-        sys.exit(f"study-app: port {args.port} is busy. Try: study-app --port {args.port + 1}")
+        sys.exit(f"deskmate: port {args.port} is busy. Try: deskmate --port {args.port + 1}")
     remember(folder)
 
     url = f"http://{HOST}:{args.port}"
-    print(f"Study App is running at {url} for {folder} (press Ctrl+C to stop)", flush=True)
+    print(f"Deskmate is running at {url} for {folder} (press Ctrl+C to stop)", flush=True)
     if not args.no_open:
         threading.Timer(0.8, webbrowser.open, [url]).start()
     app = create_app(folder)

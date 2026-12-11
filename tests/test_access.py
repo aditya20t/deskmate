@@ -2,8 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from study_app.access import Access, describe_change
-from study_app.config import load_config
+from deskmate.access import Access, describe_change
+from deskmate.config import load_config
 
 
 @pytest.fixture
@@ -11,13 +11,13 @@ def access(tmp_path) -> Access:
     study = tmp_path / "study"
     (study / ".claude" / "memory").mkdir(parents=True)
     (study / ".claude" / "memory" / "profile.md").write_text("Learns by deriving.\n")
-    (study / ".study-app").mkdir()
+    (study / ".deskmate").mkdir()
     (study / "notes.md").write_text("one\ntwo\nthree\n")
     other = tmp_path / "other"
     other.mkdir()
     for name in ("plan.md", "locked.md", "log.md", "secret.md", "cards.md", "me.md"):
         (other / name).write_text("- [ ] item\n")
-    (study / ".study-app" / "config.toml").write_text(
+    (study / ".deskmate" / "config.toml").write_text(
         """
 [deck]
 file = "../other/cards.md"
@@ -66,9 +66,9 @@ read_only = true
         ("Edit", {"file_path": "../other/me.md"}, "ask"),
         ("Edit", {"file_path": ".claude/memory/profile.md"}, "ask"),
         ("Write", {"file_path": ".claude/memory/other.md"}, "deny"),
-        ("Write", {"file_path": ".study-app/config.toml"}, "deny"),
-        ("Edit", {"file_path": ".study-app/reviews.jsonl"}, "deny"),
-        ("Read", {"file_path": ".study-app/chats/x.json"}, "allow"),
+        ("Write", {"file_path": ".deskmate/config.toml"}, "deny"),
+        ("Edit", {"file_path": ".deskmate/reviews.jsonl"}, "deny"),
+        ("Read", {"file_path": ".deskmate/chats/x.json"}, "allow"),
         ("mcp__study__add_cards", {"cards": []}, "allow"),
         ("mcp__other__tool", {}, "deny"),
         ("Bash", {"command": "ls"}, "deny"),
@@ -81,7 +81,7 @@ def test_decide(access, tool, values, decision):
 
 def test_a_refusal_says_why(access):
     assert access.decide("Write", {"file_path": ".claude/memory/other.md"})[1] == (
-        "Study App never changes files in a .git or .claude folder."
+        "Deskmate never changes files in a .git or .claude folder."
     )
     assert access.decide("Edit", {"file_path": "../other/log.md"})[1] == (
         "The learner's settings keep that file read-only."

@@ -37,7 +37,7 @@ export default function Papers() {
     }
   }, []);
   useEffect(() => {
-    document.title = "Papers - Study App";
+    document.title = "Papers - Deskmate";
     // eslint-disable-next-line react-hooks/set-state-in-effect -- state is set after the request
     void load();
   }, [load]);

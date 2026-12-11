@@ -1,6 +1,6 @@
 import pytest
 
-from study_app.plan import SectionNotFound, parse_plan, set_done
+from deskmate.plan import SectionNotFound, parse_plan, set_done
 
 PLAN = """# Plan
 

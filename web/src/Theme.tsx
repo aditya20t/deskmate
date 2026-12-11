@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 /** The learner's choice; with none saved, the page follows the system's appearance. */
-const KEY = "study-app:theme";
+const KEY = "deskmate:theme";
 const SYSTEM_DARK = "(prefers-color-scheme: dark)";
 
 type Mode = "light" | "dark";

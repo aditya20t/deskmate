@@ -40,7 +40,7 @@ from .views import (
 )
 
 STATIC = Path(__file__).parent / "static"
-CLIENT_HEADER = "x-study-app"
+CLIENT_HEADER = "x-deskmate"
 _EVENT_SECONDS = 1.5
 # Today asks the coding sites again when the learner comes back to it, at most this often.
 _SOLVED_CHECK_AGE = timedelta(seconds=30)
@@ -78,7 +78,7 @@ def create_app(folder: Path, today: Callable[[], date] = date.today) -> FastAPI:
         await tutor.close()
 
     app = FastAPI(
-        title="Study App", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
+        title="Deskmate", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
     )
     app.state.streams = streams  # the command line ends them when it is asked to stop
     plan_lock = threading.Lock()

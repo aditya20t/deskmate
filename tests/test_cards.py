@@ -2,7 +2,7 @@ from datetime import date
 
 import pytest
 
-from study_app.cards import (
+from deskmate.cards import (
     append_cards,
     card_text,
     next_ids,

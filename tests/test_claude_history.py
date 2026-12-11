@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from study_app import claude_history
-from study_app.chats import ChatStore
+from deskmate import claude_history
+from deskmate.chats import ChatStore
 
 SESSION = "1b2c3d4e-0000-4000-8000-00000000abcd"
 

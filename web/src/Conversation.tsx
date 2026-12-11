@@ -40,7 +40,7 @@ export function Conversation({ id, home }: ConversationProps) {
       setLost(
         live.readyState === EventSource.CLOSED
           ? "This chat can't be opened. It may have been deleted."
-          : "Lost the connection to Study App. Check that it's still running in your terminal.",
+          : "Lost the connection to Deskmate. Check that it's still running in your terminal.",
       );
     };
     return () => {
@@ -343,7 +343,7 @@ function Clock({ started, minutes }: { started: string; minutes: number }) {
   );
 }
 
-const READ_ALOUD = "study-app:read-aloud";
+const READ_ALOUD = "deskmate:read-aloud";
 
 function ReadAloudToggle() {
   const [on, setOn] = useState(() => localStorage.getItem(READ_ALOUD) === "on");

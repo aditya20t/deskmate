@@ -31,7 +31,7 @@ export default function Tutor({ chatId }: { chatId: string }) {
   }, []);
 
   useEffect(() => {
-    document.title = "Tutor - Study App";
+    document.title = "Tutor - Deskmate";
     // eslint-disable-next-line react-hooks/set-state-in-effect -- state is set after the request
     void refresh();
   }, [refresh, chatId]);

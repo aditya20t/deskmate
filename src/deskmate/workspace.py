@@ -10,15 +10,38 @@ from .files import write_text
 
 STARTER = Path(__file__).parent / "starter"
 _REMEMBERED = HOME / "folder"
+OLD_NAME = ".study-app"  # the app's folders before it was called Deskmate
+
+
+def move_old_folders(folder: Path | None) -> list[Path]:
+    """Rename the app's folders from its old name, and return the ones moved: the one in the home
+    folder that remembers the study folder, then the one inside ``folder`` (by default the study
+    folder opened last time). A folder already under the new name is never replaced."""
+    moved = [HOME] if _move(HOME.with_name(OLD_NAME), HOME) else []
+    folder = folder or _last_folder()
+    if folder is not None and _move(folder / OLD_NAME, folder / APP_FOLDER):
+        moved.append(folder / APP_FOLDER)
+    return moved
+
+
+def _move(old: Path, new: Path) -> bool:
+    if not old.is_dir() or new.exists() or new.is_symlink():
+        return False
+    old.rename(new)
+    return True
 
 
 def remembered() -> Path | None:
     """The study folder opened last time, if it still exists."""
+    folder = _last_folder()
+    return folder if folder is not None and settings_path(folder).is_file() else None
+
+
+def _last_folder() -> Path | None:
     try:
-        folder = Path(_REMEMBERED.read_text(encoding="utf-8").strip())
+        return Path(_REMEMBERED.read_text(encoding="utf-8").strip())
     except OSError:
         return None
-    return folder if settings_path(folder).is_file() else None
 
 
 def remember(folder: Path) -> None:

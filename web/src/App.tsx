@@ -30,7 +30,7 @@ export function App() {
         <div className="topbar-inner">
           <Link to="/" className="brand">
             <img src="/icon.svg" alt="" width="28" height="28" />
-            <span>Study App</span>
+            <span>Deskmate</span>
           </Link>
           <nav aria-label="Main">
             {PAGES.map(([to, name]) => (
@@ -67,12 +67,12 @@ function Stale() {
     <div className="stale" role="status">
       {stale === "restart" ? (
         <p>
-          Study App was updated. To finish, restart it: press <kbd>Ctrl</kbd>+<kbd>C</kbd> where it
-          runs, then run <code>uv run study-app</code> again.
+          Deskmate was updated. To finish, restart it: press <kbd>Ctrl</kbd>+<kbd>C</kbd> where it
+          runs, then run <code>uv run deskmate</code> again.
         </p>
       ) : (
         <>
-          <p>Study App was updated. Reload this page to use the new version.</p>
+          <p>Deskmate was updated. Reload this page to use the new version.</p>
           <button
             type="button"
             onClick={() => {

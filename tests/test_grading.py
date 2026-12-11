@@ -3,14 +3,14 @@
 import pytest
 from claude_agent_sdk import ResultMessage
 
-from study_app import grading
-from study_app.config import load_config
+from deskmate import grading
+from deskmate.config import load_config
 
 
 @pytest.fixture
 def config(tmp_path, monkeypatch):
-    (tmp_path / ".study-app").mkdir()
-    (tmp_path / ".study-app" / "config.toml").write_text('[deck]\nfile = "cards.md"\n')
+    (tmp_path / ".deskmate").mkdir()
+    (tmp_path / ".deskmate" / "config.toml").write_text('[deck]\nfile = "cards.md"\n')
     monkeypatch.setattr(grading.shutil, "which", lambda name: f"/bin/{name}")
     return load_config(tmp_path)
 

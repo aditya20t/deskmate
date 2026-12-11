@@ -3,9 +3,9 @@ from datetime import date, timedelta
 
 import pytest
 
-from study_app import days
-from study_app.chats import Chat, ChatStore
-from study_app.config import load_config
+from deskmate import days
+from deskmate.chats import Chat, ChatStore
+from deskmate.config import load_config
 
 TODAY = date(2026, 12, 11)  # a Friday
 
@@ -51,8 +51,8 @@ NLP = """# NLP
 
 @pytest.fixture
 def home(tmp_path):
-    (tmp_path / ".study-app").mkdir()
-    (tmp_path / ".study-app" / "config.toml").write_text(CONFIG)
+    (tmp_path / ".deskmate").mkdir()
+    (tmp_path / ".deskmate" / "config.toml").write_text(CONFIG)
     (tmp_path / "cards.md").write_text("# Deck\n")
     (tmp_path / "plan.md").write_text(PLAN)
     (tmp_path / "nlp.md").write_text(NLP)
@@ -74,7 +74,7 @@ def rate(home, when: date, times: int = 1) -> None:
         json.dumps({"at": f"{when}T09:00:00+05:30", "card": f"C{n}", "result": "right"})
         for n in range(times)
     ]
-    with (home / ".study-app" / "reviews.jsonl").open("a") as log:
+    with (home / ".deskmate" / "reviews.jsonl").open("a") as log:
         log.write("".join(line + "\n" for line in lines))
 
 
@@ -82,11 +82,11 @@ def chat(home, when: date, **meta) -> None:
     message = {"role": "learner", "text": "hi", "at": f"{when}T20:00:00+05:30"}
     record = Chat.new("A chat", meta=meta)
     record.messages.append(message)
-    ChatStore(home / ".study-app" / "chats").save(record)
+    ChatStore(home / ".deskmate" / "chats").save(record)
 
 
 def leetcode_cache(home, daily: dict[str, int], accepted: list[str] = ()) -> None:
-    folder = home / ".study-app" / "cache" / "profiles"
+    folder = home / ".deskmate" / "cache" / "profiles"
     folder.mkdir(parents=True, exist_ok=True)
     entry = {"fetchedAt": "2026-12-11T08:00:00+05:30", "daily": daily, "accepted": list(accepted)}
     (folder / "leetcode-alice.json").write_text(json.dumps(entry))
@@ -149,7 +149,7 @@ def test_a_plan_finds_lane_items_by_code_title_or_lane_name(home):
         "C1-D8 moves to tomorrow.",
         "abc",
     )
-    saved = json.loads((home / ".study-app" / "days" / "2026-12-11.json").read_text())
+    saved = json.loads((home / ".deskmate" / "days" / "2026-12-11.json").read_text())
     assert "done" not in saved["items"][0]  # worked out each time, never stored for lane items
     assert days.load_plan(config(home), TODAY)["items"][1]["lane"] == "nlp"
 
@@ -167,7 +167,7 @@ def test_a_plan_finds_lane_items_by_code_title_or_lane_name(home):
 def test_a_plan_the_app_cannot_keep_is_refused(home, item, message):
     with pytest.raises(days.PlanError, match=message):
         days.save_plan(config(home), TODAY, [item])
-    assert not (home / ".study-app" / "days").exists()
+    assert not (home / ".deskmate" / "days").exists()
 
 
 def test_a_plan_is_neither_empty_nor_endless(home):
@@ -251,7 +251,7 @@ def test_remaking_todays_plan_keeps_ticked_tasks(home):
 
 
 def test_a_damaged_plan_reads_as_none(home):
-    folder = home / ".study-app" / "days"
+    folder = home / ".deskmate" / "days"
     folder.mkdir(parents=True)
     (folder / f"{TODAY}.json").write_text("{not json")
     (folder / f"{day(1)}.json").write_text(json.dumps({"items": "nope"}))
