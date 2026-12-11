@@ -16,6 +16,8 @@ export interface PlanItem {
   modules: string[];
   watch: Resource[];
   read: Resource[];
+  /** The chat this item was studied in, on Today. */
+  chat?: string;
 }
 
 export interface Lane {
@@ -392,6 +394,9 @@ export const api = {
   undo: () => request<{ card: string }>("/api/review/undo", {}),
   setDone: (lane: string, key: string, done: boolean) =>
     request<Lane>(`/api/lanes/${encodeURIComponent(lane)}/items/${key}`, { done }),
+  /** The chat a lane's item was studied in, or a new one for it. */
+  studyItem: (lane: string, key: string) =>
+    request<{ chat: string }>(`/api/lanes/${encodeURIComponent(lane)}/items/${key}/study`, {}),
   chats: () => request<ChatSummary[]>("/api/chats"),
   chat: (chat: string) => request<Chat>(`/api/chats/${chat}`),
   /** Start a chat; it can carry on from an imported chat, or go over cards missed in Review. */
@@ -404,6 +409,8 @@ export const api = {
       look_back?: boolean;
       /** The app wrote the text, from a button, so it doesn't count as study on its own. */
       prompted?: boolean;
+      /** A short name for the chat, instead of the text. */
+      title?: string;
     } = {},
   ) => request<Chat>("/api/chats", { text, ...from }),
   send: (chat: string, text: string, voice?: Delivery, prompted = false) =>

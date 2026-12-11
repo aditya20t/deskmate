@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -91,6 +92,18 @@ def title_for(message: str) -> str:
     if len(line) <= _TITLE_LENGTH:
         return line
     return line[:_TITLE_LENGTH].rsplit(" ", 1)[0].rstrip(" .,:;-") + "..."
+
+
+def item_chat(chats: Iterable[Chat], lane: str, key: str, code: str) -> str:
+    """The first of ``chats``, newest first, started for an item of a lane: found by the item's
+    key or, once its text has changed, its code. "" when there is none."""
+    for chat in chats:
+        item = chat.meta.get("item")
+        if not isinstance(item, dict) or item.get("lane") != lane:
+            continue
+        if item.get("key") == key or (code and item.get("code") == code):
+            return chat.id
+    return ""
 
 
 def now() -> str:

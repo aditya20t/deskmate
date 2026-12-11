@@ -94,6 +94,11 @@ Start opens a tutor chat for that item, and Continue opens the same chat again.
 Plan items and reviews tick themselves as the work gets done; you tick other tasks yourself, or tell the tutor you finished them.
 A plan can include the next of your lessons.
 
+Below the plan, Up next shows the next item in each lane.
+Once today has a plan, each lane folds to one line, and opening it shows the item's links, progress and buttons.
+Each item has one chat: Study this on a lane and Start on the plan open the same one, and the button says Continue once it exists.
+Chats started from a button are named after what they are for, such as the item, so the chat list stays easy to scan.
+
 Above the message box in every study chat are two buttons:
 
 - **Update today's plan** adds or changes what you agreed in the chat, keeping the rest of the plan.
