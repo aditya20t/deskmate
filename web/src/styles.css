@@ -618,8 +618,85 @@ main {
   padding: 1.5rem;
 }
 
-.lane + .lane {
+.lanes > * + * {
   border-top: 1px solid var(--line);
+}
+
+/* Once today has a plan, a lane is one line that opens to show its next item in full. */
+.lane-fold summary {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr) auto 0.75rem;
+  align-items: baseline;
+  gap: 0.25rem 1rem;
+  padding: 1rem 1.5rem;
+  list-style: none;
+  cursor: pointer;
+}
+
+.lane-fold summary::-webkit-details-marker {
+  display: none;
+}
+
+.lane-fold summary::after {
+  content: "";
+  grid-column: 4;
+  align-self: center;
+  justify-self: end;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: translateY(-0.125rem) rotate(45deg);
+  transition: transform 150ms ease-out;
+}
+
+.lane-fold[open] summary::after {
+  transform: translateY(0.125rem) rotate(-135deg);
+}
+
+.lane-fold summary .lane-name {
+  margin: 0;
+}
+
+.lane-fold summary .lane-name span {
+  display: none;
+}
+
+.lane-fold-title {
+  font-weight: 600;
+}
+
+@media (hover: hover) {
+  .lane-fold summary:hover .lane-fold-title {
+    text-decoration: underline;
+  }
+}
+
+.lane-fold-count {
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* The count moves to the meter while open. */
+.lane-fold[open] .lane-fold-count {
+  visibility: hidden;
+}
+
+/* Open, the rest of the lane lines up under its item's title, in one column. */
+.lane-fold .lane {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.875rem;
+  padding: 0 1.5rem 1.25rem 10rem;
+}
+
+.lane-fold .lane-main:empty {
+  display: none;
+}
+
+.lane-fold .lane-side {
+  max-width: 20rem;
 }
 
 .lane-name {
@@ -2530,6 +2607,35 @@ fieldset legend {
   .lane,
   .accounts {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* The lane's name goes above its item, as on an open lane. */
+  .lane-fold summary {
+    grid-template-columns: minmax(0, 1fr) auto 0.75rem;
+    grid-template-areas:
+      "name count mark"
+      "title title title";
+    padding: 1rem 1.25rem;
+  }
+
+  .lane-fold summary .lane-name {
+    grid-area: name;
+  }
+
+  .lane-fold-title {
+    grid-area: title;
+  }
+
+  .lane-fold-count {
+    grid-area: count;
+  }
+
+  .lane-fold summary::after {
+    grid-area: mark;
+  }
+
+  .lane-fold .lane {
+    padding: 0 1.25rem 1.25rem;
   }
 
   /* Quiet buttons line their text up with the edge, but never past the page margin. */

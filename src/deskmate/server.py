@@ -20,7 +20,7 @@ from pydantic import BaseModel, StringConstraints
 
 from . import accounts, days, grading, lookback, papers, profiles, reviews, voice, wrapup
 from .cards import parse_deck
-from .chats import Chat, ChatStore
+from .chats import Chat, ChatStore, item_chat
 from .config import Config, ConfigError, LaneConfig, load_config
 from .files import StudyFileError, read_text, write_text
 from .live import Streams
@@ -144,8 +144,8 @@ def create_app(folder: Path, today: Callable[[], date] = date.today) -> FastAPI:
             "folder": current.folder.name,
             "phase": phase and {"name": phase.name, "daysLeft": (phase.end - day).days},
             "reviews": review_summary(current, day),
-            "lanes": [lane_view(lane, solved) for lane in current.lanes],
-            "checkIn": _check_in(days.check_in(current, day)),
+            "lanes": [_lane(lane, solved, chats) for lane in current.lanes],
+            "checkIn": _check_in(days.check_in(current, day), chats),
             "mocks": [
                 {"id": chat.id, "title": chat.title, **_mock(chat.meta)}
                 for chat in chats
@@ -199,7 +199,20 @@ def create_app(folder: Path, today: Callable[[], date] = date.today) -> FastAPI:
             if item is None:
                 raise HTTPException(409, "That item changed in your plan. Refresh to see it.")
             write_text(lane.file, set_done(text, item, completion.done))
-        return lane_view(lane, solved_problems(config()))
+        current = config()
+        return _lane(lane, solved_problems(current), ChatStore(current.chats).list())
+
+    @app.post("/api/lanes/{lane_id}/items/{key}/study")
+    async def study_item(lane_id: str, key: str) -> dict[str, str]:
+        """The chat for a lane's item: the one it was studied in before, or a new one."""
+        lane = _require_lane(config(), lane_id)
+        item = _find_item(plan_groups(lane, read_text(lane.file)), key)
+        if item is None:
+            raise HTTPException(409, "That item changed in your plan. Refresh to see it.")
+        try:
+            return {"chat": tutor.study(lane.id, item.key, item.code, days.label(item))}
+        except TutorError as exc:
+            raise HTTPException(409, str(exc)) from None
 
     @app.get("/api/lanes/{lane_id}/library/{ref}")
     def open_module(lane_id: str, ref: str) -> FileResponse:
@@ -226,41 +239,42 @@ def create_app(folder: Path, today: Callable[[], date] = date.today) -> FastAPI:
         )
         return {"profiles": stats}
 
-    def _plan(plan: dict[str, Any]) -> dict[str, Any]:
-        """The plan, with the chat each item was started in only while that chat exists."""
-        items = [
-            item | {"chat": item["chat"] if tutor.find(item.get("chat") or "") else ""}
-            for item in plan["items"]
-        ]
-        return plan | {"items": items}
-
-    def _check_in(check: dict[str, Any]) -> dict[str, Any]:
-        return check | {"plan": check["plan"] and _plan(check["plan"])}
+    def _check_in(check: dict[str, Any], chats: list[Chat]) -> dict[str, Any]:
+        return check | {"plan": check["plan"] and _plan(check["plan"], chats)}
 
     @app.post("/api/today/plan/{index}")
     def tick_task(index: int, completion: Completion) -> dict[str, Any]:
         """Tick one of today's free tasks; lane and review items tick themselves."""
+        current = config()
         try:
-            return _plan(days.set_task_done(config(), today(), index, completion.done))
+            plan = days.set_task_done(current, today(), index, completion.done)
         except days.PlanError as exc:
             raise HTTPException(409, str(exc)) from None
+        return _plan(plan, ChatStore(current.chats).list())
 
     @app.post("/api/today/plan/{index}/start")
     async def start_item(index: int) -> dict[str, str]:
-        """The chat for one of today's items: the one it was started in, or a new one."""
+        """The chat for one of today's items: the one it was started in, or a new one. A lane
+        item shares its chat with the item's Study this on Today."""
         current, day = config(), today()
         try:
-            item, opener = days.start_item(current, day, index)
+            item = days.start_item(current, day, index)
         except days.PlanError as exc:
             raise HTTPException(409, str(exc)) from None
-        if item.get("chat") and tutor.find(item["chat"]):
-            return {"chat": item["chat"]}
+        chat = _item_chat(item, ChatStore(current.chats).list())
+        if chat:
+            return {"chat": chat}
         try:
-            chat = tutor.start(opener, prompted=True)
+            if item["kind"] == "lane":
+                label = item.get("label") or item["text"]
+                chat = tutor.study(item["lane"], item["key"], item.get("code", ""), label)
+            else:
+                opener = f"Let's work on this from today's plan: {item['text']}."
+                chat = tutor.start(opener, prompted=True, title=item["text"]).id
         except TutorError as exc:
             raise HTTPException(409, str(exc)) from None
-        days.remember_chat(current, day, index, item, chat.id)
-        return {"chat": chat.id}
+        days.remember_chat(current, day, index, item, chat)
+        return {"chat": chat}
 
     @app.post("/api/today/check")
     async def check_solved() -> dict[str, list[str]]:
@@ -371,6 +385,31 @@ def _new_cards(chats: list[Chat], day: date) -> int:
         if part["kind"] == "cards" and part.get("at", "")[:10] == day.isoformat()
         for card in part["cards"]
     )
+
+
+def _lane(lane: LaneConfig, solved: frozenset[str], chats: list[Chat]) -> dict[str, Any]:
+    """The lane's view, with the chat its next item was studied in, if any."""
+    view = lane_view(lane, solved)
+    upcoming = view["next"]
+    if upcoming:
+        upcoming["chat"] = item_chat(chats, lane.id, upcoming["key"], upcoming["code"])
+    return view
+
+
+def _plan(plan: dict[str, Any], chats: list[Chat]) -> dict[str, Any]:
+    """The plan, with the chat each item was started in, while that chat is still there."""
+    return plan | {"items": [item | {"chat": _item_chat(item, chats)} for item in plan["items"]]}
+
+
+def _item_chat(item: dict[str, Any], chats: list[Chat]) -> str:
+    """The chat a plan item was started in, or for a lane item, the one its item was studied in
+    from the lane. "" when there is none, or it was deleted."""
+    started = item.get("chat") or ""
+    if any(chat.id == started for chat in chats):
+        return started
+    if item.get("kind") != "lane":
+        return ""
+    return item_chat(chats, str(item.get("lane")), str(item.get("key")), item.get("code") or "")
 
 
 def _find_item(groups: list[Group], key: str) -> Item | None:

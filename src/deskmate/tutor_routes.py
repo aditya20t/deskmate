@@ -35,6 +35,7 @@ class NewChat(BaseModel):
     continues: str = ""  # an imported chat to carry on from
     cards: list[CardId] = Field(default=[], max_length=50)  # just missed in Review, to go over
     check_in: bool = False  # planning the day, from Today
+    title: str = ""  # a name for the chat, when the app wrote its first message
     prompted: bool = False  # the app wrote the text, from a button, so it isn't study on its own
     look_back: bool = False  # looking back at the cycle that is ending, from Today
 
@@ -76,7 +77,12 @@ def tutor_router(tutor: Tutor, streams: Streams) -> APIRouter:
         if message.look_back:
             meta["lookBack"] = _act(tutor.look_back_cycle)
         return _view(
-            tutor, _act(lambda: tutor.start(message.text, meta=meta, prompted=message.prompted))
+            tutor,
+            _act(
+                lambda: tutor.start(
+                    message.text, meta=meta, prompted=message.prompted, title=message.title
+                )
+            ),
         )
 
     @router.get("/chats/{chat_id}")

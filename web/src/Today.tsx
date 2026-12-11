@@ -14,7 +14,7 @@ import {
 import { chatTime, count, longDay, shortDay, weekdayName } from "./dates";
 import { useLive } from "./live";
 import { mockName } from "./mockTypes";
-import { Check, Inline } from "./Markdown";
+import { Check, Inline, plainText } from "./Markdown";
 import { Problem } from "./Problem";
 import { Link, navigate } from "./router";
 
@@ -127,7 +127,12 @@ export function Today() {
         {data.lanes.length > 0 ? (
           <div className="panel lanes">
             {data.lanes.map((lane) => (
-              <LaneRow key={lane.id} lane={lane} onChange={replaceLane} />
+              <LaneRow
+                key={lane.id}
+                lane={lane}
+                onChange={replaceLane}
+                folded={(data.checkIn.plan?.items.length ?? 0) > 0}
+              />
             ))}
           </div>
         ) : (
@@ -157,6 +162,7 @@ function DayPanel({ check, onTick }: { check: CheckIn; onTick: (plan: DayPlan) =
       const chat = await api.startChat(`Let's plan today, ${longDay(check.today)}.`, {
         check_in: true,
         prompted: true,
+        title: `Plan for ${longDay(check.today)}`,
       });
       navigate(`/tutor/${chat.id}`);
     } catch (problem) {
@@ -451,6 +457,7 @@ function LookBackPanel({ due }: { due: LookBack }) {
           await api.startChat(`Let's look back at ${due.name}.`, {
             look_back: true,
             prompted: true,
+            title: `Look back at ${due.name}`,
           })
         ).id;
       navigate(`/tutor/${chat}`);
@@ -534,7 +541,19 @@ function reviewNote({ due, oldestDays, nextDue, total }: TodayData["reviews"]): 
   return total > 0 ? "Every card is retired." : "Your deck has no cards yet.";
 }
 
-function LaneRow({ lane, onChange }: { lane: Lane; onChange: (lane: Lane) => void }) {
+/**
+ * A lane and its next item. Once today has a plan, the plan says what to do, so each lane folds
+ * to one line that opens to show the rest.
+ */
+function LaneRow({
+  lane,
+  onChange,
+  folded,
+}: {
+  lane: Lane;
+  onChange: (lane: Lane) => void;
+  folded: boolean;
+}) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [finished, setFinished] = useState("");
@@ -552,32 +571,48 @@ function LaneRow({ lane, onChange }: { lane: Lane; onChange: (lane: Lane) => voi
     }
   };
 
-  const talk = async (text: string) => {
+  // An item carries on in the chat it was studied in, wherever that was started.
+  const talk = async (open: () => Promise<string>) => {
     setSaving(true);
     try {
-      const chat = await api.startChat(text, { prompted: true });
-      navigate(`/tutor/${chat.id}`);
+      navigate(`/tutor/${await open()}`);
     } catch (problem) {
       setError(errorText(problem));
       setSaving(false);
     }
   };
-  const study = (item: PlanItem) =>
-    talk(`Let's study ${[item.code, item.title].filter(Boolean).join(" ")}.`);
+  const study = (item: PlanItem) => talk(async () => (await api.studyItem(lane.id, item.key)).chat);
+  const planLessons = () =>
+    talk(
+      async () =>
+        (
+          await api.startChat("Let's plan a series of lessons.", {
+            prompted: true,
+            title: "Plan lessons",
+          })
+        ).id,
+    );
 
   const { next, group } = lane;
-  return (
+  // A problem with the lane's file stays in view.
+  const fold = folded && !lane.problem;
+  const name = (
+    <span className="lane-name">
+      {lane.name}
+      {next?.code && <span>{next.code}</span>}
+    </span>
+  );
+  const row = (
     <article className="lane" aria-label={lane.name}>
       <div className="lane-main">
-        <p className="lane-name">
-          {lane.name}
-          {next?.code && <span>{next.code}</span>}
-        </p>
+        {!fold && name}
         {next && (
           <>
-            <h3>
-              <Inline text={next.title} solved={next.solved} />
-            </h3>
+            {!fold && (
+              <h3>
+                <Inline text={next.title} solved={next.solved} />
+              </h3>
+            )}
             {next.detail && (
               <p className="detail">
                 <Inline text={next.detail} solved={next.solved} />
@@ -586,7 +621,7 @@ function LaneRow({ lane, onChange }: { lane: Lane; onChange: (lane: Lane) => voi
             <Resources lane={lane.id} item={next} />
           </>
         )}
-        {!next && !lane.problem && <h3>{emptyHeading(lane)}</h3>}
+        {!next && !lane.problem && !fold && <h3>{emptyHeading(lane)}</h3>}
         {!next && !lane.problem && lane.lessons && (
           <p className="detail">Plan a series with the tutor, and the next lesson shows here.</p>
         )}
@@ -608,17 +643,13 @@ function LaneRow({ lane, onChange }: { lane: Lane; onChange: (lane: Lane) => voi
         {(next || lane.lessons || (finished && !lane.readOnly)) && (
           <div className="lane-actions">
             {!next && lane.lessons && (
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => void talk("Let's plan a series of lessons.")}
-              >
+              <button type="button" disabled={saving} onClick={() => void planLessons()}>
                 Plan lessons
               </button>
             )}
             {next && (
               <button type="button" disabled={saving} onClick={() => void study(next)}>
-                Study this
+                {next.chat ? "Continue" : "Study this"}
               </button>
             )}
             {!lane.readOnly && next && (
@@ -645,6 +676,21 @@ function LaneRow({ lane, onChange }: { lane: Lane; onChange: (lane: Lane) => voi
         )}
       </div>
     </article>
+  );
+  if (!fold) return row;
+  return (
+    <details className="lane-fold">
+      <summary>
+        {name}
+        <span className="lane-fold-title">{next ? plainText(next.title) : emptyHeading(lane)}</span>
+        {group && (
+          <span className="lane-fold-count">
+            {group.done} of {group.total}
+          </span>
+        )}
+      </summary>
+      {row}
+    </details>
   );
 }
 

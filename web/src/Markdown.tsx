@@ -41,6 +41,11 @@ export function Inline({ text, solved = [] }: { text: string; solved?: readonly 
   return <>{parts}</>;
 }
 
+/** The text the reader sees, without the markup ``Inline`` renders. */
+export function plainText(text: string): string {
+  return text.replace(INLINE, (_, label, _href, code, bold) => label ?? code ?? bold);
+}
+
 export function Check() {
   return (
     <svg className="check" viewBox="0 0 16 16" aria-hidden="true" focusable="false">

@@ -7,6 +7,7 @@ import pytest
 from deskmate import days
 from deskmate.chats import Chat, ChatStore
 from deskmate.config import ConfigError, load_config
+from deskmate.views import lane_view
 
 TODAY = date(2026, 12, 11)  # a Friday
 
@@ -362,17 +363,19 @@ def test_one_lessons_lane_that_the_tutor_can_write(home, extra, message):
         load_config(home)
 
 
-def test_each_item_says_how_its_chat_starts(home):
+def test_an_item_starts_with_its_lane_item_as_it_is_now(home):
     items = [
         {"kind": "reviews", "cards": 3, "minutes": 10},
         {"kind": "lane", "lane": "dsa", "item": "C1-D7", "minutes": 30},
         {"kind": "task", "text": "Watch the first 20 minutes", "minutes": 20},
     ]
     days.save_plan(config(home), TODAY, items)
-    assert days.start_item(config(home), TODAY, 1)[1] == "Let's study C1-D7 Sliding window."
-    assert days.start_item(config(home), TODAY, 2)[1] == (
-        "Let's work on this from today's plan: Watch the first 20 minutes."
-    )
+    saved = days.load_plan(config(home), TODAY)["items"][1]["key"]
+    (home / "plan.md").write_text(PLAN.replace("Sliding window", "Sliding windows"))
+    item = days.start_item(config(home), TODAY, 1)
+    assert (item["label"], item["code"]) == ("C1-D7 Sliding windows", "C1-D7")
+    assert item["key"] == lane_view(config(home).lane("dsa"), frozenset())["next"]["key"] != saved
+    assert days.start_item(config(home), TODAY, 2)["text"] == "Watch the first 20 minutes"
     for index, message in ((0, "Review page"), (3, "no longer on today's plan")):
         with pytest.raises(days.PlanError, match=message):
             days.start_item(config(home), TODAY, index)
@@ -382,7 +385,7 @@ def test_an_item_keeps_its_chat_when_the_plan_is_remade(home):
     lane = {"kind": "lane", "lane": "dsa", "item": "C1-D7", "minutes": 30}
     task = {"kind": "task", "text": "Warm up", "minutes": 10}
     days.save_plan(config(home), TODAY, [lane, task])
-    item, _ = days.start_item(config(home), TODAY, 0)
+    item = days.start_item(config(home), TODAY, 0)
     days.remember_chat(config(home), TODAY, 0, item, "chat-1")
     remade = days.save_plan(config(home), TODAY, [task, lane])
     assert [item.get("chat") for item in remade["items"]] == [None, "chat-1"]

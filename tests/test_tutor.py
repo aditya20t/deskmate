@@ -985,21 +985,18 @@ async def test_the_tutor_ticks_a_task_on_today_s_plan(home):
 
 
 def test_today_s_items_start_their_chat_once(home):
-    FakeClaude.scripts = [[*stream("Let's go"), result()], [*stream("Again"), result()]]
+    FakeClaude.scripts = [[*stream("Let's go"), result()] for _ in range(3)]
     items = [
         {"kind": "lane", "lane": "Plan", "item": "P1-K1", "minutes": 40},
         {"kind": "reviews", "cards": 5, "minutes": 10},
+        {"kind": "task", "text": "Watch the first 20 minutes of the video", "minutes": 20},
     ]
     days.save_plan(load_config(home), TODAY, items)
-    client = TestClient(
-        create_app(home, today=lambda: TODAY),
-        base_url="http://127.0.0.1",
-        headers={"X-Deskmate": "1"},
-    )
-    with client:
+    with api(home) as client:
         first = client.post("/api/today/plan/0/start").json()["chat"]
         opened = client.get(f"/api/chats/{first}").json()
-        assert opened["title"] == "Let's study P1-K1 Attention."
+        assert opened["title"] == "P1-K1 Attention"
+        assert opened["messages"][0]["text"] == "Let's study P1-K1 Attention."
         assert opened["messages"][0]["prompted"] is True
         assert client.post("/api/today/plan/0/start").json() == {"chat": first}
         plan = client.get("/api/today").json()["checkIn"]["plan"]
@@ -1009,10 +1006,72 @@ def test_today_s_items_start_their_chat_once(home):
             409,
             "Reviews start from the Review page.",
         )
+        task = client.get(f"/api/chats/{client.post('/api/today/plan/2/start').json()['chat']}")
+        assert task.json()["title"] == "Watch the first 20 minutes of the video"
+        assert task.json()["messages"][0]["text"] == (
+            "Let's work on this from today's plan: Watch the first 20 minutes of the video."
+        )
         client.delete(f"/api/chats/{first}")
         assert client.get("/api/today").json()["checkIn"]["plan"]["items"][0]["chat"] == ""
         second = client.post("/api/today/plan/0/start").json()["chat"]
         assert second != first
+
+
+def test_a_lane_item_keeps_one_chat_wherever_it_is_started(home):
+    FakeClaude.scripts = [[*stream("ok"), result()] for _ in range(3)]
+    with api(home) as client:
+        upcoming = client.get("/api/today").json()["lanes"][0]["next"]
+        assert upcoming["chat"] == ""
+        chat = client.post(f"/api/lanes/p/items/{upcoming['key']}/study").json()["chat"]
+        settle(client, chat)
+        assert client.get(f"/api/chats/{chat}").json()["title"] == "P1-K1 Attention"
+        assert client.get("/api/today").json()["lanes"][0]["next"]["chat"] == chat
+        study_again = client.post(f"/api/lanes/p/items/{upcoming['key']}/study")
+        assert study_again.json() == {"chat": chat}
+        # A plan made afterwards carries on in the same chat.
+        days.save_plan(load_config(home), TODAY, [{"kind": "lane", "lane": "p", "item": "P1-K1"}])
+        assert client.get("/api/today").json()["checkIn"]["plan"]["items"][0]["chat"] == chat
+        assert client.post("/api/today/plan/0/start").json() == {"chat": chat}
+        # Its text changed, so its key did too, but its code still finds the chat.
+        (home.parent / "plan.md").write_text("## Plan\n\n- [ ] P1-K1 Attention: all heads\n")
+        changed = client.get("/api/today").json()["lanes"][0]["next"]
+        assert (changed["key"] != upcoming["key"], changed["chat"]) == (True, chat)
+        client.delete(f"/api/chats/{chat}")
+        assert client.get("/api/today").json()["lanes"][0]["next"]["chat"] == ""
+        gone = client.post("/api/lanes/p/items/0123456789abcdef/study")
+        assert (gone.status_code, gone.json()["detail"]) == (
+            409,
+            "That item changed in your plan. Refresh to see it.",
+        )
+
+
+def test_an_item_carries_on_in_a_chat_started_for_it_before_chats_kept_their_item(home):
+    FakeClaude.scripts = [[*stream("ok"), result()] for _ in range(2)]
+    with api(home) as client:
+        older = client.post(
+            "/api/chats", json={"text": "Let's study P1-K1 Attention.", "prompted": True}
+        ).json()["id"]
+        settle(client, older)
+        other = client.post("/api/chats", json={"text": "Let's study P1-K1 Attention, again."})
+        settle(client, other.json()["id"])
+        key = client.get("/api/today").json()["lanes"][0]["next"]["key"]
+        assert client.post(f"/api/lanes/p/items/{key}/study").json() == {"chat": older}
+        assert client.get(f"/api/chats/{older}").json()["title"] == "P1-K1 Attention"
+        assert client.get("/api/today").json()["lanes"][0]["next"]["chat"] == older
+
+
+def test_a_chat_started_from_a_button_can_be_named(home):
+    FakeClaude.scripts = [[*stream("ok"), result()]]
+    with api(home) as client:
+        started = client.post(
+            "/api/chats",
+            json={"text": "Let's plan a series of lessons.", "prompted": True, "title": "Lessons"},
+        ).json()
+        assert (started["title"], started["messages"][0]["text"]) == (
+            "Lessons",
+            "Let's plan a series of lessons.",
+        )
+        settle(client, started["id"])
 
 
 def api(home) -> TestClient:

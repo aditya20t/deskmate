@@ -37,7 +37,7 @@ from claude_agent_sdk import (
 from . import accounts, claude_history, lookback, reviews, tutor_tools, wrapup
 from .access import TOOLS, Access, describe_change
 from .cards import parse_deck
-from .chats import Chat, ChatStore, now, title_for
+from .chats import Chat, ChatStore, item_chat, now, title_for
 from .config import Config
 from .files import StudyFileError, read_text
 from .tutor_prompt import (
@@ -326,17 +326,38 @@ class Tutor:
         kind: str = "chat",
         meta: dict[str, Any] | None = None,
         prompted: bool = False,
+        title: str = "",
     ) -> Chat:
         """Start a chat with its first message. ``prompted`` says the app wrote it for the
-        learner, from a button, so it doesn't count as study on its own."""
-        title = text
+        learner, from a button, so it doesn't count as study on its own. The chat is named
+        ``title``, or after the message when there is none."""
+        title = title or text
         if kind == "paper":
-            title = (meta or {}).get("title") or text
+            title = (meta or {}).get("title") or title
         source = self._store().load((meta or {}).get("continues", ""))
         if source:
             title = source.title  # carrying on an earlier chat, so keep its name
         chat = Chat.new(title, kind=kind, meta=meta)
         return self._send(chat, text, None, prompted)
+
+    def study(self, lane: str, key: str, code: str, label: str) -> str:
+        """The chat for an item of a lane: the newest one started for it, so that coming back
+        carries on where it left off, or else a new one named after the item."""
+        chats = self._store().list()
+        item = {"lane": lane, "key": key, "code": code}
+        opener = f"Let's study {label}."
+        found = item_chat(chats, lane, key, code)
+        if found:
+            return found
+        # A chat started for the item before chats kept their item: it carries on, renamed.
+        for chat in chats:
+            first = chat.messages[0] if chat.messages else {}
+            if chat.kind == "chat" and first.get("text") == opener and chat.id not in self._turns:
+                chat.meta["item"] = item
+                chat.title = title_for(label)
+                self._store().save(chat)
+                return chat.id
+        return self.start(opener, meta={"item": item}, prompted=True, title=label).id
 
     def send(
         self,

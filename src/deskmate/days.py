@@ -163,18 +163,16 @@ def tick_task(config: Config, day: date, task: str, done: bool) -> dict[str, Any
     return set_task_done(config, day, found[0], done)
 
 
-def start_item(config: Config, day: date, index: int) -> tuple[dict[str, Any], str]:
-    """The day's item ``index`` and the message that starts it in a chat. Reviews start in
-    Review instead."""
+def start_item(config: Config, day: date, index: int) -> dict[str, Any]:
+    """The day's item ``index``, to start or carry on in a chat. Reviews start in Review
+    instead."""
     plan = load_plan(config, day)
     if plan is None or not 0 <= index < len(plan["items"]):
         raise PlanError("That item is no longer on today's plan.")
     item = _with_status(config, plan, solved_problems(config))["items"][index]
     if item["kind"] == "reviews":
         raise PlanError("Reviews start from the Review page.")
-    if item["kind"] == "task":
-        return item, f"Let's work on this from today's plan: {item['text']}."
-    return item, f"Let's study {item.get('label') or item['text']}."
+    return item
 
 
 def remember_chat(config: Config, day: date, index: int, item: dict[str, Any], chat: str) -> None:
@@ -267,17 +265,17 @@ def _item(config: Config, raw: dict[str, Any], solved: frozenset[str]) -> dict[s
     items = _lane_items(lane)
     found = next((item for item in items if _names(item, wanted)), None)
     if found is None:
-        open_items = [_label(item) for item in items if not item_done(item, solved)][:3]
+        open_items = [label(item) for item in items if not item_done(item, solved)][:3]
         raise PlanError(
             f'{lane.name} has no item "{wanted}". Use its code or title, such as: '
             + "; ".join(open_items)
             + "."
         )
     if item_done(found, solved):
-        raise PlanError(f"{_label(found)} is already done in {lane.name}.")
+        raise PlanError(f"{label(found)} is already done in {lane.name}.")
     return {
         "kind": kind,
-        "text": text or f"{lane.name}: {_label(found)}",
+        "text": text or f"{lane.name}: {label(found)}",
         "minutes": minutes,
         "lane": lane.id,
         "key": found.key,
@@ -331,7 +329,8 @@ def _with_status(config: Config, plan: dict[str, Any], solved: frozenset[str]) -
             found = _find(lanes.get(lane.id, []) if lane else [], item)
             done = found is not None and item_done(found, solved)
             if found is not None:
-                item = {**item, "label": _label(found)}
+                # Its key and code as they are now, in case its text changed since.
+                item = {**item, "label": label(found), "key": found.key, "code": found.code}
         elif kind == "reviews":
             done = reviewed >= _number(item.get("cards"), 1)
         else:
@@ -365,11 +364,12 @@ def _names(item: Item, wanted: str) -> bool:
     return bool(wanted) and wanted in {
         item.code.casefold(),
         _plain(item.title).casefold(),
-        _label(item).casefold(),
+        label(item).casefold(),
     }
 
 
-def _label(item: Item) -> str:
+def label(item: Item) -> str:
+    """An item's code and title, as plain text."""
     return " ".join(part for part in (item.code, _plain(item.title)) if part)
 
 
