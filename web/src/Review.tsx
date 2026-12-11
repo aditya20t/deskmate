@@ -305,6 +305,7 @@ function Finished({ data, results, more }: FinishedProps) {
     try {
       const chat = await api.startChat(goOverMessage(missed), {
         cards: missed.map((card) => card.id),
+        prompted: true,
       });
       navigate(`/tutor/${chat.id}`);
     } catch (problem) {

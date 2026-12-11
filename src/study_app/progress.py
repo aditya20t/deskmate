@@ -13,7 +13,7 @@ from .cards import parse_deck
 from .chats import Chat, ChatStore
 from .config import Config
 from .files import StudyFileError, read_text
-from .views import lane_view
+from .views import lane_view, solved_problems
 
 WEEKS = 26
 _DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")
@@ -21,26 +21,11 @@ _DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")
 
 def progress(config: Config, today: date) -> dict[str, Any]:
     first = today - timedelta(days=today.weekday() + 7 * (WEEKS - 1))
-    days: dict[str, dict[str, Any]] = {
-        (first + timedelta(days=n)).isoformat(): {"reviews": 0, "tutor": 0, "mocks": 0, "notes": 0}
-        for n in range((today - first).days + 1)
-    }
-    ratings = _ratings(config)
-    for day, count in Counter(entry["day"] for entry in ratings).items():
-        _add(days, day, "reviews", count)
     chats = ChatStore(config.chats).list()
-    for chat in chats:
-        for message in chat.messages:
-            if message["role"] == "learner" and message.get("at"):
-                _add(days, message["at"][:10], "mocks" if chat.kind == "mock" else "tutor", 1)
-    for day in _journal_days(config):
-        _add(days, day, "notes", 1)
-    logs = []
-    for path in config.activity.logs:
-        name = _log_name(config, path)
-        logs.append(name)
-        for day in _log_days(path):
-            _add(days, day, name, 1)
+    days = activity(config, first, today, chats)
+    ratings = ratings_kept(config)
+    solved = solved_problems(config)
+    logs = [_log_name(config, path) for path in config.activity.logs]
     since = (today - timedelta(days=29)).isoformat()
     recent = [entry for entry in ratings if entry["day"] >= since]
     return {
@@ -55,18 +40,45 @@ def progress(config: Config, today: date) -> dict[str, Any]:
         "mocks": _mocks(chats),
         "lanes": [
             {"name": view["name"], "done": view["done"], "total": view["total"]}
-            for view in map(lane_view, config.lanes)
+            for view in (lane_view(lane, solved) for lane in config.lanes)
             if not view["problem"]
         ],
     }
 
 
-def _add(days: dict[str, dict[str, Any]], day: str, kind: str, count: int) -> None:
+def activity(
+    config: Config, first: date, last: date, chats: list[Chat] | None = None
+) -> dict[str, dict[str, int]]:
+    """What was done each day from ``first`` to ``last``: reviews, tutor and mock messages,
+    journal notes and log rows. Planning a day, or a message the app wrote for the learner from
+    a button, is not studying."""
+    days: dict[str, dict[str, int]] = {
+        (first + timedelta(days=n)).isoformat(): {"reviews": 0, "tutor": 0, "mocks": 0, "notes": 0}
+        for n in range((last - first).days + 1)
+    }
+    for day, count in Counter(entry["day"] for entry in ratings_kept(config)).items():
+        _add(days, day, "reviews", count)
+    for chat in ChatStore(config.chats).list() if chats is None else chats:
+        if chat.meta.get("checkIn"):
+            continue
+        for message in chat.messages:
+            if message["role"] == "learner" and message.get("at") and not message.get("prompted"):
+                _add(days, message["at"][:10], "mocks" if chat.kind == "mock" else "tutor", 1)
+    for day in _journal_days(config):
+        _add(days, day, "notes", 1)
+    for path in config.activity.logs:
+        name = _log_name(config, path)
+        for day in _log_days(path):
+            _add(days, day, name, 1)
+    return days
+
+
+def _add(days: dict[str, dict[str, int]], day: str, kind: str, count: int) -> None:
     if day in days:
         days[day][kind] = days[day].get(kind, 0) + count
 
 
-def _ratings(config: Config) -> list[dict[str, Any]]:
+def ratings_kept(config: Config) -> list[dict[str, Any]]:
     """Each rating that still stands: an undo cancels the rating before it."""
     try:
         lines = config.review_log.read_text(encoding="utf-8").splitlines()

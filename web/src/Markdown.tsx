@@ -2,8 +2,11 @@ import type { ReactNode } from "react";
 
 const INLINE = /\[([^\]]+)\]\(([^()\s]+(?:\([^()\s]*\)[^()\s]*)*)\)|`([^`]+)`|\*\*([^*]+)\*\*/g;
 
-/** Links, `code` and **bold**. Everything else stays plain text, and no HTML is ever parsed. */
-export function Inline({ text }: { text: string }) {
+/**
+ * Links, `code` and **bold**. Everything else stays plain text, and no HTML is ever parsed.
+ * Links in ``solved`` get a check mark: problems already solved.
+ */
+export function Inline({ text, solved = [] }: { text: string; solved?: readonly string[] }) {
   const parts: ReactNode[] = [];
   let end = 0;
   for (const match of text.matchAll(INLINE)) {
@@ -12,9 +15,17 @@ export function Inline({ text }: { text: string }) {
     if (label && href) {
       parts.push(
         /^https?:\/\//i.test(href) ? (
-          <a key={match.index} href={href} target="_blank" rel="noreferrer">
-            {label}
-          </a>
+          solved.includes(href) ? (
+            <a key={match.index} className="solved" href={href} target="_blank" rel="noreferrer">
+              <Check />
+              <span className="visually-hidden">Solved: </span>
+              {label}
+            </a>
+          ) : (
+            <a key={match.index} href={href} target="_blank" rel="noreferrer">
+              {label}
+            </a>
+          )
         ) : (
           label
         ),
@@ -28,6 +39,21 @@ export function Inline({ text }: { text: string }) {
   }
   parts.push(text.slice(end));
   return <>{parts}</>;
+}
+
+export function Check() {
+  return (
+    <svg className="check" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+      <path
+        d="M3.25 8.5 6.5 11.75l6.25-7.5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
 }
 
 const FENCE = /^[ \t]*(```|~~~)[^\n]*\n([\s\S]*?)^[ \t]*\1[ \t]*$/gm;

@@ -5,7 +5,7 @@ A local study desk on top of your own Markdown plan and flashcards, with a tutor
 It opens on what to do today, runs your flashcard reviews, and writes the results back to your files.
 Your plan and cards stay plain Markdown, so you, Claude Code and Codex can all keep editing them.
 
-- Today: due reviews, mock interviews ready to start, and the next item in each plan.
+- Today: your plan for the day, due reviews, mock interviews ready to start, and the next item in each plan.
 - Review: flashcards, answered by typing or speaking, with an optional check by the tutor.
 - Tutor: chat to learn, get quizzed or plan. It adds review cards as you go and sets up mock interviews.
 - Mocks: timed concept, coding, system design and research interviews, ending with a score and what to fix.
@@ -79,6 +79,19 @@ While you chat, it can act for you:
 
 Chats you had with Claude Code itself in the study folder show up under "From Claude Code".
 They stay as they were, and you can carry one on in a new chat.
+
+## Your day
+
+Today opens with the last seven days at a glance and, until you have one, a button to plan the day with the tutor.
+The tutor says where you stand, asks once what got in the way if you missed days, and asks how much time you have and when you will start.
+Then it makes a plan that fits that time, carries over what matters most from the last plan, and says what it dropped, so missed work never piles up.
+If the same thing keeps slipping, it names the pattern, suggests one change, and once you agree, proposes adding it to your profile notes.
+
+The plan shows at the top of Today.
+Plan items and reviews tick themselves as the work gets done; you tick other tasks yourself.
+A day counts as studied when you review, chat, write notes, log in your daily log or practise on your coding profiles.
+Planning the day, and the opening message the app writes when you press a button, don't count on their own.
+Plans are kept in `.study-app/days/`, one file a day.
 
 ## Mock interviews
 

@@ -12,6 +12,11 @@ export function longDay(iso: string): string {
   });
 }
 
+/** "Monday", or with width "narrow", "M". */
+export function weekdayName(iso: string, width: "long" | "narrow" = "long"): string {
+  return localDay(iso).toLocaleDateString(undefined, { weekday: width });
+}
+
 export function shortDay(iso: string): string {
   return localDay(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 }

@@ -11,7 +11,7 @@ from typing import Any, Protocol
 
 from claude_agent_sdk import McpSdkServerConfig, SdkMcpTool, create_sdk_mcp_server, tool
 
-from . import papers, reviews
+from . import days, papers, reviews
 from .chats import Chat, now
 from .config import Config
 from .files import StudyFileError
@@ -48,7 +48,7 @@ def server(host: Callable[[], Host], kind: str) -> McpSdkServerConfig:
 
 
 _NAMES = {
-    False: ["add_cards", "create_mock", "add_paper", "show_figure", "show_page"],
+    False: ["add_cards", "create_mock", "add_paper", "show_figure", "show_page", "set_day_plan"],
     True: ["add_cards", "finish_mock"],
 }
 
@@ -242,9 +242,54 @@ def _tools(host: Callable[[], Host]) -> list[SdkMcpTool[Any]]:
         host().finish_mock(result)
         return _reply("Scorecard saved and shown to the learner.")
 
-    return [_safe(spec) for spec in (add_cards, create_mock, add_paper, show_figure, show_page)] + [
-        _safe(finish_mock)
-    ]
+    @tool(
+        "set_day_plan",
+        "Save the learner's plan for today. It shows at the top of Today and replaces a plan "
+        "made earlier today. Lane and review items tick themselves as the work gets done.",
+        {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": _PLAN_ITEM,
+                    "minItems": 1,
+                    "maxItems": days.MAX_ITEMS,
+                },
+                "start": {
+                    "type": "string",
+                    "description": "When the learner said they would start, in their words, such "
+                    'as "8 pm" or "after lunch".',
+                },
+                "note": {
+                    "type": "string",
+                    "description": "One line on what was dropped or moved to a later day, if "
+                    "anything.",
+                },
+            },
+            "required": ["items", "start"],
+        },
+    )
+    async def set_day_plan(args: dict[str, Any]) -> dict[str, Any]:
+        current = host()
+        plan = await asyncio.to_thread(
+            days.save_plan,
+            current.config,
+            current.today(),
+            list(args["items"]),
+            start=_text(args.get("start", "")),
+            note=_text(args.get("note", "")),
+            chat=current.chat.id,
+        )
+        current.show({"kind": "dayplan", **_plan_part(plan)})
+        return _reply(
+            "Saved. The learner sees it at the top of Today, where its items tick themselves as "
+            "the work gets done. Confirm in a line or two; don't repeat the plan."
+        )
+
+    return [
+        _safe(spec)
+        for spec in (add_cards, create_mock, add_paper, show_figure, show_page, set_day_plan)
+    ] + [_safe(finish_mock)]
 
 
 _FULL_PAGE = {"top": 0.0, "bottom": 1.0, "left": 0.0, "right": 1.0}
@@ -257,11 +302,46 @@ def _safe(spec: SdkMcpTool[Any]) -> SdkMcpTool[Any]:
     async def run(args: Any) -> dict[str, Any]:
         try:
             return await handler(args)
-        except (StudyFileError, reviews.ReviewConflict, papers.PaperError) as exc:
+        except (StudyFileError, reviews.ReviewConflict, papers.PaperError, days.PlanError) as exc:
             return _reply(str(exc), error=True)
 
     spec.handler = run
     return spec
+
+
+_PLAN_ITEM = {
+    "type": "object",
+    "properties": {
+        "kind": {
+            "type": "string",
+            "enum": list(days.KINDS),
+            "description": "lane: an item from one of the lanes in the study snapshot, when "
+            "today's work finishes it, since it ticks itself only once done. reviews: review "
+            "cards. task: anything else, such as part of a lane item, a video or a paper section.",
+        },
+        "lane": {"type": "string", "description": "For lane: the lane, such as DSA."},
+        "item": {
+            "type": "string",
+            "description": "For lane: the item's code, such as C1-D7, or its title.",
+        },
+        "cards": {"type": "integer", "minimum": 1, "description": "For reviews: how many cards."},
+        "text": {
+            "type": "string",
+            "description": "What to do, in a few words. Required for a task.",
+        },
+        "minutes": {"type": "integer", "minimum": 5, "maximum": days.MAX_MINUTES},
+    },
+    "required": ["kind", "minutes"],
+}
+
+
+def _plan_part(plan: dict[str, Any]) -> dict[str, Any]:
+    fields = ("date", "start", "note", "done", "total", "minutes")
+    items = [
+        {key: item.get(key) for key in ("text", "minutes", "carried", "done")}
+        for item in plan["items"]
+    ]
+    return {key: plan.get(key) for key in fields} | {"items": items}
 
 
 def _text(value: Any) -> str:

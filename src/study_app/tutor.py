@@ -40,7 +40,13 @@ from .cards import parse_deck
 from .chats import Chat, ChatStore, now, title_for
 from .config import Config
 from .files import StudyFileError, read_text
-from .tutor_prompt import MOCK_TYPES, learner_profile, study_snapshot, system_prompt
+from .tutor_prompt import (
+    CHECK_IN_GUIDE,
+    MOCK_TYPES,
+    learner_profile,
+    study_snapshot,
+    system_prompt,
+)
 
 _HISTORY_LIMIT = 40_000
 _BRIEF_LIMIT = 4_000
@@ -313,8 +319,15 @@ class Tutor:
             _stop(last)  # The app closed while this reply was being written.
         return chat
 
-    def start(self, text: str, kind: str = "chat", meta: dict[str, Any] | None = None) -> Chat:
-        """Start a chat with its first message."""
+    def start(
+        self,
+        text: str,
+        kind: str = "chat",
+        meta: dict[str, Any] | None = None,
+        prompted: bool = False,
+    ) -> Chat:
+        """Start a chat with its first message. ``prompted`` says the app wrote it for the
+        learner, from a button, so it doesn't count as study on its own."""
         title = text
         if kind == "paper":
             title = (meta or {}).get("title") or text
@@ -322,9 +335,15 @@ class Tutor:
         if source:
             title = source.title  # carrying on an earlier chat, so keep its name
         chat = Chat.new(title, kind=kind, meta=meta)
-        return self._send(chat, text, None)
+        return self._send(chat, text, None, prompted)
 
-    def send(self, chat_id: str, text: str, voice: dict[str, Any] | None = None) -> Chat:
+    def send(
+        self,
+        chat_id: str,
+        text: str,
+        voice: dict[str, Any] | None = None,
+        prompted: bool = False,
+    ) -> Chat:
         chat = self.chat(chat_id)
         if chat.read_only:
             raise TutorError(
@@ -332,7 +351,7 @@ class Tutor:
             )
         if chat.kind == "mock" and chat.meta.get("state") == "done":
             raise TutorError("This interview is over. Start a new mock to practise again.")
-        return self._send(chat, text, voice)
+        return self._send(chat, text, voice, prompted)
 
     def create_mock(
         self, kind: str, focus: str, minutes: int, source: str = "", brief: str = ""
@@ -425,7 +444,9 @@ class Tutor:
     def _store(self) -> ChatStore:
         return ChatStore(self._config().chats)
 
-    def _send(self, chat: Chat, text: str, voice: dict[str, Any] | None) -> Chat:
+    def _send(
+        self, chat: Chat, text: str, voice: dict[str, Any] | None, prompted: bool = False
+    ) -> Chat:
         if chat.id in self._turns:
             raise TutorError("The tutor is still answering. Wait, or press Stop first.")
         config = self._config()
@@ -437,6 +458,8 @@ class Tutor:
         learner: dict[str, Any] = {"role": "learner", "text": text, "at": now()}
         if voice:
             learner["voice"] = voice
+        if prompted:
+            learner["prompted"] = True
         prompt = self._prompt(config, chat, text, voice)
         reply: dict[str, Any] = {"role": "tutor", "state": "running", "parts": [], "error": ""}
         chat.messages += [learner, reply]
@@ -475,6 +498,8 @@ class Tutor:
             blocks.append(f"<study_snapshot>\n{snapshot}\n</study_snapshot>")
         if chat.kind == "paper" and not chat.messages:
             blocks.append(f"<paper>\n{_paper_context(config, chat)}\n</paper>")
+        if chat.meta.get("checkIn") and not chat.messages:
+            blocks.append(f"<check_in>\n{CHECK_IN_GUIDE}</check_in>")
         if chat.meta.get("cards") and not chat.messages:
             missed = _missed_cards(config, chat.meta["cards"])
             if missed:

@@ -157,13 +157,17 @@ def _ratings(config: Config) -> list[dict[str, str]]:
 
 def _entry(card: Card, result: str, after: str) -> dict[str, str]:
     return {
-        "at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "at": _now().isoformat(timespec="seconds"),
         "card": card.id,
         "track": card.track,
         "result": result,
         "before": card.schedule,
         "after": after,
     }
+
+
+def _now() -> datetime:
+    return datetime.now().astimezone()
 
 
 def _append(config: Config, entry: dict[str, str]) -> None:

@@ -9,12 +9,13 @@ from study_app.config import load_config
 @pytest.fixture
 def access(tmp_path) -> Access:
     study = tmp_path / "study"
-    (study / ".claude").mkdir(parents=True)
+    (study / ".claude" / "memory").mkdir(parents=True)
+    (study / ".claude" / "memory" / "profile.md").write_text("Learns by deriving.\n")
     (study / ".study-app").mkdir()
     (study / "notes.md").write_text("one\ntwo\nthree\n")
     other = tmp_path / "other"
     other.mkdir()
-    for name in ("plan.md", "locked.md", "log.md", "secret.md", "cards.md"):
+    for name in ("plan.md", "locked.md", "log.md", "secret.md", "cards.md", "me.md"):
         (other / name).write_text("- [ ] item\n")
     (study / ".study-app" / "config.toml").write_text(
         """
@@ -23,6 +24,7 @@ file = "../other/cards.md"
 
 [tutor]
 also_read = ["../other/log.md"]
+about_me = ["../other/me.md", ".claude/memory/profile.md"]
 
 [[lanes]]
 id = "a"
@@ -59,6 +61,11 @@ read_only = true
         ("Edit", {"file_path": "../other/locked.md"}, "deny"),
         ("Edit", {"file_path": "../other/log.md"}, "deny"),
         ("Write", {"file_path": ".claude/settings.json"}, "deny"),
+        # The learner's notes about themselves: readable, and changed only with their approval.
+        ("Read", {"file_path": "../other/me.md"}, "allow"),
+        ("Edit", {"file_path": "../other/me.md"}, "ask"),
+        ("Edit", {"file_path": ".claude/memory/profile.md"}, "ask"),
+        ("Write", {"file_path": ".claude/memory/other.md"}, "deny"),
         ("Write", {"file_path": ".study-app/config.toml"}, "deny"),
         ("Edit", {"file_path": ".study-app/reviews.jsonl"}, "deny"),
         ("Read", {"file_path": ".study-app/chats/x.json"}, "allow"),
@@ -70,6 +77,15 @@ read_only = true
 )
 def test_decide(access, tool, values, decision):
     assert access.decide(tool, values)[0] == decision
+
+
+def test_a_refusal_says_why(access):
+    assert access.decide("Write", {"file_path": ".claude/memory/other.md"})[1] == (
+        "Study App never changes files in a .git or .claude folder."
+    )
+    assert access.decide("Edit", {"file_path": "../other/log.md"})[1] == (
+        "The learner's settings keep that file read-only."
+    )
 
 
 def test_links_cannot_reach_outside(access, tmp_path):

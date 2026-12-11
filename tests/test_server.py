@@ -2,15 +2,27 @@ import io
 import json
 import stat
 import subprocess
-from datetime import date
+from datetime import date, datetime
 
 import pypdfium2 as pdfium
 import pytest
 from fastapi.testclient import TestClient
 
-from study_app import accounts, grading, paper_routes, papers, voice
+from study_app import (
+    accounts,
+    days,
+    grading,
+    paper_routes,
+    papers,
+    profiles,
+    reviews,
+    server,
+    voice,
+)
 from study_app.chats import Chat, ChatStore
+from study_app.config import load_config
 from study_app.server import create_app
+from study_app.tutor_prompt import study_snapshot
 
 TODAY = date(2026, 12, 10)
 HEADERS = {"X-Study-App": "1"}
@@ -312,7 +324,9 @@ def test_today_lists_open_mocks_and_cards_added_today(client, home):
     assert data["folder"] == home.name
 
 
-def test_progress_counts_each_kind_of_study(client, home):
+def test_progress_counts_each_kind_of_study(client, home, monkeypatch):
+    # Ratings are stamped with the clock; keep it on the app's today, whatever day the test runs.
+    monkeypatch.setattr(reviews, "_now", lambda: datetime(2026, 12, 10, 10).astimezone())
     client.post("/api/review/C1", json={"seen": "Box: 1 | Due: 2026-11-22", "correct": True})
     client.post("/api/review/C2", json={"seen": "Box: 5 | Due: 2026-12-10", "correct": False})
     client.post("/api/review/undo")
@@ -502,3 +516,121 @@ def test_a_paper_continues_the_newest_chat_it_was_read_in(client, home):
     later.updated = "2099-01-01T00:00:00+00:00"  # newer than the paper session
     ChatStore(home / ".study-app" / "chats").save(later)
     assert client.get("/api/papers").json()[0]["chat"] == later.id
+
+
+LEETCODE_PLAN = (
+    "# Plan\n\n## DSA\n\n"
+    "- [x] C1-D1 Hashing: [Two Sum](https://leetcode.com/problems/two-sum/) (E)\n"
+    "- [ ] C1-D2 Stack: [Valid Parentheses](https://leetcode.com/problems/valid-parentheses/) (E)\n"
+    "- [ ] C1-D3 Stack: [Min Stack](https://leetcode.com/problems/min-stack/) (M), "
+    "[Daily Temperatures](https://leetcode.com/problems/daily-temperatures/description/) (M)\n"
+    "- [ ] C1-D4 Reading: no problems to solve here\n"
+    "- [ ] C1-D5 Trees: [Invert Tree](https://leetcode.com/problems/invert-binary-tree/) (E)\n"
+)
+
+
+@pytest.fixture
+def leetcode(home, monkeypatch):
+    """A LeetCode profile in the settings, and a stand-in for LeetCode that records each request."""
+    config = home / ".study-app" / "config.toml"
+    config.write_text(config.read_text() + '\n[profiles]\nleetcode = "alice"\n')
+    (home / "plan.md").write_text(LEETCODE_PLAN)
+    site = {"accepted": [], "requests": 0}
+
+    def answer(url, payload=None, headers=None):
+        assert url == "https://leetcode.com/graphql"
+        site["requests"] += 1
+        rows = [
+            {"title": slug, "titleSlug": slug, "timestamp": "1765000000"}
+            for slug in site["accepted"]
+        ]
+        user = {
+            "submitStatsGlobal": {"acSubmissionNum": [{"difficulty": "All", "count": len(rows)}]},
+            "userCalendar": {"submissionCalendar": "{}"},
+        }
+        data = {
+            "matchedUser": user,
+            "userContestRanking": None,
+            "userContestRankingHistory": [],
+            "recentAcSubmissionList": rows,
+        }
+        return json.dumps({"data": data}).encode()
+
+    monkeypatch.setattr(profiles, "_http", answer)
+    return site
+
+
+def test_today_counts_problems_solved_on_leetcode(client, leetcode):
+    # Nothing is known before Today asks LeetCode.
+    lane = client.get("/api/today").json()["lanes"][0]
+    assert lane["next"]["code"] == "C1-D2"
+    assert (lane["next"]["solved"], lane["solvedNote"]) == ([], "")
+
+    leetcode["accepted"] = ["valid-parentheses", "min-stack"]
+    assert client.post("/api/today/check").json() == {"checked": ["leetcode"]}
+    lane = client.get("/api/today").json()["lanes"][0]
+    # C1-D2 is solved, so C1-D3 is next with one of its two problems marked solved.
+    assert lane["next"]["code"] == "C1-D3"
+    assert lane["next"]["solved"] == ["https://leetcode.com/problems/min-stack/"]
+    assert lane["solvedNote"] == "C1-D2 is solved on LeetCode but not ticked in plan.md yet."
+    assert (lane["done"], lane["group"]["done"]) == (2, 2)
+
+    # Daily Temperatures was linked to its description page; it is the same problem.
+    leetcode["accepted"] += ["daily-temperatures"]
+    assert client.post("/api/today/check").json() == {"checked": ["leetcode"]}
+    assert leetcode["requests"] == 1  # asked again within half a minute, so not refetched
+
+
+def test_a_problem_list_moves_on_once_every_problem_is_solved(client, leetcode, home):
+    leetcode["accepted"] = ["valid-parentheses", "min-stack", "daily-temperatures"]
+    client.post("/api/today/check")
+    lane = client.get("/api/today").json()["lanes"][0]
+    # An item without problem links is never skipped.
+    assert lane["next"]["code"] == "C1-D4"
+    assert (
+        lane["solvedNote"]
+        == "C1-D2 and C1-D3 are solved on LeetCode but not ticked in plan.md yet."
+    )
+    # The plan itself is never changed: whoever keeps it ticks it.
+    assert (home / "plan.md").read_text() == LEETCODE_PLAN
+    # The tutor sees the same picture as Today.
+    snapshot = study_snapshot(load_config(home), TODAY)
+    assert "Next: C1-D4 Reading" in snapshot
+    assert "C1-D2 and C1-D3 are solved on LeetCode but not ticked in plan.md yet." in snapshot
+
+
+def test_the_check_asks_only_sites_with_open_problems(client, leetcode, home):
+    (home / "plan.md").write_text(PLAN)
+    assert client.post("/api/today/check").json() == {"checked": []}
+    assert leetcode["requests"] == 0
+
+
+def test_open_pages_refresh_when_a_plan_is_made_or_a_new_day_starts(home):
+    config = load_config(home)
+    before = server._signature(config, TODAY)
+    assert server._signature(config, TODAY) == before
+    assert server._signature(config, date(2026, 12, 11)) != before
+    days.save_plan(config, TODAY, [{"kind": "task", "text": "Warm up", "minutes": 10}])
+    assert server._signature(config, TODAY) != before
+
+
+def test_today_shows_the_check_in_and_ticks_free_tasks(client, home):
+    check = client.get("/api/today").json()["checkIn"]
+    assert (check["today"], check["plan"], check["studiedToday"]) == ("2026-12-10", None, False)
+    items = [
+        {"kind": "lane", "lane": "dsa", "item": "W1-D2", "minutes": 30},
+        {"kind": "task", "text": "Warm up", "minutes": 10},
+    ]
+    days.save_plan(load_config(home), TODAY, items)
+    plan = client.get("/api/today").json()["checkIn"]["plan"]
+    assert [(item["kind"], item["done"]) for item in plan["items"]] == [
+        ("lane", False),
+        ("task", False),
+    ]
+    ticked = client.post("/api/today/plan/1", json={"done": True})
+    assert ticked.status_code == 200
+    assert ticked.json()["items"][1]["done"] is True
+    refused = client.post("/api/today/plan/0", json={"done": True})
+    assert refused.status_code == 409
+    assert "ticks itself" in refused.json()["detail"]
+    assert client.post("/api/today/plan/9", json={"done": True}).status_code == 409

@@ -10,7 +10,7 @@ from datetime import date, datetime, time, timedelta
 import pytest
 
 from study_app import profiles
-from study_app.profiles import coding_stats
+from study_app.profiles import coding_stats, problem_key, solved_problems
 
 TODAY = date.today()
 LEETCODE_API = "https://leetcode.com/graphql"
@@ -241,6 +241,8 @@ def test_recent_keeps_the_ten_newest_problems(serve, tmp_path):
     entry = only({"leetcode": "alice"}, tmp_path)
 
     assert [item["title"] for item in entry["recent"]] == [f"Problem {n}" for n in range(1, 11)]
+    # Every accepted problem LeetCode shares is kept for marking solved problems, not just ten.
+    assert len(entry["accepted"]) == 20
 
 
 def test_codeforces_stats(serve, tmp_path):
@@ -261,6 +263,12 @@ def test_codeforces_stats(serve, tmp_path):
     ]
     assert entry["daily"] == {day(3): 1, day(2): 1, day(1): 2}
     assert entry["dailyKind"] == "accepted"
+    assert entry["accepted"] == [
+        "https://codeforces.com/contest/1799/problem/C",
+        "https://codeforces.com/contest/1800/problem/A",
+        "https://codeforces.com/gym/100001/problem/D",
+        "https://codeforces.com/problemsets/acmsguru/problem/99999/274",
+    ]
     assert entry["recent"] == [
         {
             "title": "1800A - Is It a Cat?",
@@ -542,3 +550,55 @@ def test_http_sends_only_what_it_must(monkeypatch):
         "Referer": "https://example.com/",
         "Content-type": "application/json",
     }
+
+
+@pytest.mark.parametrize(
+    ("url", "key"),
+    [
+        ("https://leetcode.com/problems/two-sum/", "leetcode/two-sum"),
+        ("https://www.leetcode.com/problems/Two-Sum/description/?envType=x", "leetcode/two-sum"),
+        ("http://leetcode.com/problems/two-sum", "leetcode/two-sum"),
+        ("https://leetcode.com/u/alice/", None),
+        ("https://leetcode.cn/problems/two-sum/", None),
+        ("https://codeforces.com/problemset/problem/1800/a", "codeforces/1800/A"),
+        ("https://codeforces.com/contest/1800/problem/A", "codeforces/1800/A"),
+        ("https://codeforces.com/gym/100001/problem/D", "codeforces/100001/D"),
+        (
+            "https://codeforces.com/problemsets/acmsguru/problem/99999/274",
+            "codeforces/acmsguru/274",
+        ),
+        ("https://codeforces.com/profile/alice", None),
+        ("https://example.com/problems/two-sum/", None),
+        ("not a link", None),
+        ("https://[bad/problems/x", None),
+    ],
+)
+def test_problem_keys(url, key):
+    assert problem_key(url) == key
+
+
+def test_solved_problems_come_from_the_cache_alone(serve, tmp_path):
+    reply = leetcode_reply()
+    serve({LEETCODE_API: reply})
+    only({"leetcode": "alice"}, tmp_path)
+    serve({})  # any request now fails the test
+
+    handles = {"leetcode": " alice ", "codeforces": "nobody", "atcoder": ""}
+    assert solved_problems(handles, tmp_path / "cache") == {
+        "leetcode/two-sum",
+        "leetcode/valid-parentheses",
+    }
+    assert solved_problems({}, tmp_path / "cache") == frozenset()
+    assert solved_problems({"leetcode": "alice"}, tmp_path / "missing") == frozenset()
+
+
+def test_a_cache_from_before_solved_problems_counts_none(serve, tmp_path):
+    serve({LEETCODE_API: leetcode_reply()})
+    only({"leetcode": "alice"}, tmp_path)
+    [path] = (tmp_path / "cache").iterdir()
+    entry = json.loads(path.read_text())
+    del entry["accepted"]
+    path.write_text(json.dumps(entry))
+    assert solved_problems({"leetcode": "alice"}, tmp_path / "cache") == frozenset()
+    path.write_text(json.dumps(entry | {"accepted": "not a list"}))
+    assert solved_problems({"leetcode": "alice"}, tmp_path / "cache") == frozenset()

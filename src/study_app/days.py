@@ -1,0 +1,386 @@
+"""Study days: which days had study, each day's plan, and the check-in that opens Today.
+
+A day's plan is made with the tutor and kept in ``.study-app/days/YYYY-MM-DD.json``. An item that
+points at a lane item or at reviews ticks itself as the work gets done; a free task is ticked by
+the learner. A new plan carries over what mattered from the last one instead of adding up
+everything missed, and each carried item remembers the day it was first planned.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import date, timedelta
+from typing import Any
+
+from . import profiles
+from .chats import now
+from .config import Config, LaneConfig
+from .files import StudyFileError, read_text, write_text
+from .plan import Item, SectionNotFound
+from .progress import activity, ratings_kept
+from .views import item_done, plan_groups, solved_problems
+
+KINDS = ("lane", "reviews", "task")
+MAX_ITEMS = 8
+MAX_MINUTES = 240
+_WEEK = 7
+_LOOK_BACK = 14  # days searched for the last study day and the last plan
+_TEXT = 160
+_MARKDOWN_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+
+
+class PlanError(Exception):
+    """A plan the app can't keep, in words the tutor can act on."""
+
+
+def check_in(config: Config, today: date) -> dict[str, Any]:
+    """Where the learner stands as a day starts: the days they studied, how the last plan went,
+    and today's plan, if there is one yet."""
+    studied = studied_days(config, today - timedelta(days=_LOOK_BACK), today)
+    yesterday = today - timedelta(days=1)
+    streak, day = 0, today if today in studied else yesterday
+    while day in studied:
+        streak += 1
+        day -= timedelta(days=1)
+    solved = solved_problems(config)
+    previous = _previous_plan(config, today)
+    plan = load_plan(config, today)
+    week = [today - timedelta(days=n) for n in range(_WEEK - 1, -1, -1)]
+    recent = [
+        _with_status(config, made, solved) for day in week[:-1] if (made := load_plan(config, day))
+    ]
+    return {
+        "today": today.isoformat(),
+        "studiedToday": today in studied,
+        "yesterday": {"date": yesterday.isoformat(), "studied": yesterday in studied},
+        "lastStudied": max((d.isoformat() for d in studied if d < today), default=None),
+        "streak": streak,
+        "week": [{"date": d.isoformat(), "studied": d in studied} for d in week],
+        "previous": previous
+        and _with_status(config, previous, solved)
+        | {"studied": date.fromisoformat(previous["date"]) in studied},
+        "recent": [
+            {key: made[key] for key in ("date", "start", "done", "total")}
+            | {"studied": date.fromisoformat(made["date"]) in studied}
+            for made in recent
+        ],
+        "plan": plan and _with_status(config, plan, solved),
+    }
+
+
+def studied_days(config: Config, first: date, last: date) -> set[date]:
+    """Days with any study: reviews, tutor or mock messages, notes, log rows, coding practice."""
+    counts = activity(config, first, last)
+    days = {date.fromisoformat(day) for day, kinds in counts.items() if any(kinds.values())}
+    for day in profiles.daily_activity(config.profiles, config.profile_cache):
+        when = _date(day)
+        if when and first <= when <= last:
+            days.add(when)
+    return days
+
+
+def load_plan(config: Config, day: date) -> dict[str, Any] | None:
+    """The plan made for ``day``, or None when there is none or it can't be read."""
+    try:
+        plan = json.loads(read_text(config.days / f"{day.isoformat()}.json"))
+    except (StudyFileError, ValueError):
+        return None
+    valid = isinstance(plan, dict) and isinstance(plan.get("items"), list)
+    return plan if valid and all(isinstance(item, dict) for item in plan["items"]) else None
+
+
+def save_plan(
+    config: Config,
+    day: date,
+    items: list[dict[str, Any]],
+    *,
+    start: str = "",
+    note: str = "",
+    chat: str = "",
+) -> dict[str, Any]:
+    """Make ``day``'s plan, replacing any made earlier that day, and return it with its status.
+
+    Raises PlanError for an item the app can't find or that is already done.
+    """
+    if not items:
+        raise PlanError("A plan needs at least one item.")
+    if len(items) > MAX_ITEMS:
+        raise PlanError(f"Keep a day to {MAX_ITEMS} items at most; fewer is better.")
+    solved = solved_problems(config)
+    kept = [_item(config, raw, solved) for raw in items]
+    earlier = load_plan(config, day)
+    _carry(config, kept, _previous_plan(config, day), earlier, solved)
+    plan = {
+        "date": day.isoformat(),
+        "made": now(),
+        "chat": chat,
+        "start": _clip(start, 40),
+        "note": _clip(note, 300),
+        "items": kept,
+    }
+    config.days.mkdir(mode=0o700, parents=True, exist_ok=True)
+    write_text(config.days / f"{day.isoformat()}.json", json.dumps(plan, indent=2) + "\n")
+    return _with_status(config, plan, solved)
+
+
+def set_task_done(config: Config, day: date, index: int, done: bool) -> dict[str, Any]:
+    """Tick or untick one of the day's free tasks; the other items tick themselves."""
+    plan = load_plan(config, day)
+    if plan is None:
+        raise PlanError("There is no plan for that day.")
+    if not 0 <= index < len(plan["items"]) or plan["items"][index].get("kind") != "task":
+        raise PlanError("That item ticks itself as the work gets done.")
+    plan["items"][index]["done"] = done
+    write_text(config.days / f"{day.isoformat()}.json", json.dumps(plan, indent=2) + "\n")
+    return _with_status(config, plan, solved_problems(config))
+
+
+def describe(check: dict[str, Any]) -> list[str]:
+    """The check-in in a few lines, for the tutor's study snapshot."""
+    today = date.fromisoformat(check["today"])
+    week = [date.fromisoformat(day["date"]) for day in check["week"] if day["studied"]]
+    past = [day for day in week if day < today]
+    days = ", ".join(_day(day) for day in past) or "none"
+    lines = [f"Study days: studied on {len(past)} of the last {_WEEK - 1} days ({days})."]
+    if check["yesterday"]["studied"]:
+        streak = check["streak"]
+        lines[-1] += (
+            f" Studied yesterday; {streak} days in a row." if streak > 1 else " Studied yesterday."
+        )
+    elif check["lastStudied"]:
+        last = date.fromisoformat(check["lastStudied"])
+        gap = (today - last).days - 1
+        lines[-1] += f" Nothing logged for {_days(gap)}, since {_day(last)}."
+    else:
+        lines[-1] += f" Nothing logged in the last {_LOOK_BACK} days."
+    lines[-1] += " Today: " + ("studied." if check["studiedToday"] else "nothing logged yet.")
+    plan, previous = check["plan"], check["previous"]
+    if plan:
+        lines.append(f"Today's plan{_start(plan)}: {_progress(plan)}. {_items(plan)}{_note(plan)}")
+    else:
+        lines.append("No plan for today yet.")
+    recent = check["recent"]
+    if recent:
+        made = "; ".join(map(_made, recent))
+        lines.append(f"Plans made in the last {_WEEK - 1} days ({len(recent)}): {made}.")
+    if previous:
+        left = []
+        for item in previous["items"]:
+            if not item["done"]:
+                since = _since(item.get("carried"), "first planned")
+                left.append(f"{item['text']} ({since})" if since else item["text"])
+        if left:
+            when = _day(date.fromisoformat(previous["date"]))
+            lines.append(f"Left from the last plan ({when}): {'; '.join(left)}.")
+    return lines
+
+
+def _made(plan: dict[str, Any]) -> str:
+    """One past plan: "Wed 12-09 (start 8 pm): 0 of 3 done, nothing logged that day"."""
+    logged = "" if plan["studied"] else ", nothing logged that day"
+    done = f"{plan['done']} of {plan['total']} done"
+    return f"{_day(date.fromisoformat(plan['date']))}{_start(plan)}: {done}{logged}"
+
+
+def _item(config: Config, raw: dict[str, Any], solved: frozenset[str]) -> dict[str, Any]:
+    kind = raw.get("kind")
+    if kind not in KINDS:
+        raise PlanError(f"An item's kind is one of {', '.join(KINDS)}.")
+    minutes = max(1, min(MAX_MINUTES, _number(raw.get("minutes"), 30)))
+    text = _clip(str(raw.get("text", "")), _TEXT)
+    if kind == "reviews":
+        cards = max(1, _number(raw.get("cards"), 1))
+        return {
+            "kind": kind,
+            "text": text or f"Review {cards} cards",
+            "minutes": minutes,
+            "cards": cards,
+        }
+    if kind == "task":
+        if not text:
+            raise PlanError("A task needs text saying what to do.")
+        return {"kind": kind, "text": text, "minutes": minutes, "done": False}
+    wanted_lane = str(raw.get("lane", "")).strip().casefold()
+    lane = next(
+        (
+            lane
+            for lane in config.lanes
+            if wanted_lane in {lane.id.casefold(), lane.name.casefold()}
+        ),
+        None,
+    )
+    if lane is None:
+        names = ", ".join(lane.id for lane in config.lanes)
+        raise PlanError(f'There is no lane "{raw.get("lane", "")}". The lanes are: {names}.')
+    wanted = str(raw.get("item", "")).strip()
+    items = _lane_items(lane)
+    found = next((item for item in items if _names(item, wanted)), None)
+    if found is None:
+        open_items = [_label(item) for item in items if not item_done(item, solved)][:3]
+        raise PlanError(
+            f'{lane.name} has no item "{wanted}". Use its code or title, such as: '
+            + "; ".join(open_items)
+            + "."
+        )
+    if item_done(found, solved):
+        raise PlanError(f"{_label(found)} is already done in {lane.name}.")
+    return {
+        "kind": kind,
+        "text": text or f"{lane.name}: {_label(found)}",
+        "minutes": minutes,
+        "lane": lane.id,
+        "key": found.key,
+        "code": found.code,
+    }
+
+
+def _carry(
+    config: Config,
+    items: list[dict[str, Any]],
+    previous: dict[str, Any] | None,
+    earlier: dict[str, Any] | None,
+    solved: frozenset[str],
+) -> None:
+    """Mark items left undone in the last plan, and keep ticks from a plan remade the same day."""
+    missed: dict[tuple[str, str], str] = {}
+    if previous:
+        for item in _with_status(config, previous, solved)["items"]:
+            if not item["done"] and item["kind"] != "reviews":
+                missed[_identity(item)] = item.get("carried") or previous["date"]
+    ticked = {
+        _identity(item) for item in (earlier or {}).get("items", []) if item.get("done") is True
+    }
+    for item in items:
+        if since := missed.get(_identity(item)):
+            item["carried"] = since
+        if item["kind"] == "task" and _identity(item) in ticked:
+            item["done"] = True
+
+
+def _identity(item: dict[str, Any]) -> tuple[str, str]:
+    if item.get("kind") == "lane":
+        return (str(item.get("lane")), str(item.get("code") or item.get("key")))
+    return (str(item.get("kind")), str(item.get("text", "")).casefold())
+
+
+def _with_status(config: Config, plan: dict[str, Any], solved: frozenset[str]) -> dict[str, Any]:
+    """The plan with each item's ``done`` worked out from the learner's files."""
+    reviewed = sum(1 for entry in ratings_kept(config) if entry["day"] == plan.get("date"))
+    lanes: dict[str, list[Item]] = {}
+    items = []
+    for item in plan["items"]:
+        kind = item.get("kind")
+        if kind == "lane":
+            lane = config.lane(str(item.get("lane", "")))
+            if lane and lane.id not in lanes:
+                lanes[lane.id] = _lane_items(lane)
+            found = _find(lanes.get(lane.id, []) if lane else [], item)
+            done = found is not None and item_done(found, solved)
+        elif kind == "reviews":
+            done = reviewed >= _number(item.get("cards"), 1)
+        else:
+            done = item.get("done") is True
+        items.append({**item, "done": done})
+    return {
+        **plan,
+        "items": items,
+        "done": sum(item["done"] for item in items),
+        "total": len(items),
+        "minutes": sum(_number(item.get("minutes"), 0) for item in items),
+    }
+
+
+def _find(items: list[Item], wanted: dict[str, Any]) -> Item | None:
+    """The lane item a plan item points at: the same text, or failing that the same code."""
+    by_key = next((item for item in items if item.key == wanted.get("key")), None)
+    code = wanted.get("code")
+    return by_key or next((item for item in items if code and item.code == code), None)
+
+
+def _lane_items(lane: LaneConfig) -> list[Item]:
+    try:
+        return [item for group in plan_groups(lane, read_text(lane.file)) for item in group.items]
+    except (StudyFileError, SectionNotFound):
+        return []
+
+
+def _names(item: Item, wanted: str) -> bool:
+    wanted = wanted.casefold()
+    return bool(wanted) and wanted in {
+        item.code.casefold(),
+        _plain(item.title).casefold(),
+        _label(item).casefold(),
+    }
+
+
+def _label(item: Item) -> str:
+    return " ".join(part for part in (item.code, _plain(item.title)) if part)
+
+
+def _plain(text: str) -> str:
+    return _MARKDOWN_LINK.sub(r"\1", text).strip()
+
+
+def _previous_plan(config: Config, day: date) -> dict[str, Any] | None:
+    for back in range(1, _LOOK_BACK + 1):
+        plan = load_plan(config, day - timedelta(days=back))
+        if plan:
+            return plan
+    return None
+
+
+def _date(text: str) -> date | None:
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def _clip(text: str, limit: int) -> str:
+    text = " ".join(str(text).split())
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def _day(day: date) -> str:
+    return f"{day:%a} {day:%m-%d}"
+
+
+def _days(count: int) -> str:
+    return "1 day" if count == 1 else f"{count} days"
+
+
+def _start(plan: dict[str, Any]) -> str:
+    return f" (start {plan['start']})" if plan.get("start") else ""
+
+
+def _progress(plan: dict[str, Any]) -> str:
+    return f"{plan['done']} of {plan['total']} done, about {plan['minutes']} min"
+
+
+def _items(plan: dict[str, Any]) -> str:
+    parts = []
+    for item in plan["items"]:
+        mark = "[x]" if item["done"] else "[ ]"
+        since = _since(item.get("carried"), "carried over from")
+        details = ", ".join(filter(None, [f"{item['minutes']} min", since]))
+        parts.append(f"{mark} {item['text']} ({details})")
+    return "; ".join(parts) + "."
+
+
+def _since(carried: Any, words: str) -> str:
+    """For an item carried over, ``words`` and the day it was first planned, such as "first
+    planned Wed 12-09"; otherwise nothing."""
+    when = _date(str(carried)) if carried else None
+    return f"{words} {_day(when)}" if when else ""
+
+
+def _note(plan: dict[str, Any]) -> str:
+    return f" Note: {plan['note']}" if plan.get("note") else ""
+
+
+def _number(value: Any, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default

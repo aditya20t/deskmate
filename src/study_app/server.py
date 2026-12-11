@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StringConstraints
 
-from . import accounts, grading, papers, profiles, reviews, voice
+from . import accounts, days, grading, papers, profiles, reviews, voice
 from .cards import parse_deck
 from .chats import Chat, ChatStore
 from .config import Config, ConfigError, LaneConfig, load_config
@@ -29,11 +29,21 @@ from .plan import Group, Item, set_done
 from .progress import progress
 from .tutor import Tutor
 from .tutor_routes import tutor_router
-from .views import card_view, lane_view, module, plan_groups, review_summary
+from .views import (
+    card_view,
+    lane_view,
+    linked_platforms,
+    module,
+    plan_groups,
+    review_summary,
+    solved_problems,
+)
 
 STATIC = Path(__file__).parent / "static"
 CLIENT_HEADER = "x-study-app"
 _EVENT_SECONDS = 1.5
+# Today asks the coding sites again when the learner comes back to it, at most this often.
+_SOLVED_CHECK_AGE = timedelta(seconds=30)
 _MAX_AUDIO = 25 * 1024 * 1024
 
 
@@ -106,12 +116,13 @@ def create_app(folder: Path, today: Callable[[], date] = date.today) -> FastAPI:
 
     @app.get("/api/events")
     async def events(request: Request) -> StreamingResponse:
-        """Tell open pages when the learner's files change, so they refresh on their own."""
+        """Tell open pages when the learner's files change or a new day starts, so they refresh
+        on their own."""
 
         async def stream() -> AsyncIterator[str]:
             seen = None
             while not await request.is_disconnected():
-                current = await asyncio.to_thread(_signature, config())
+                current = await asyncio.to_thread(_signature, config(), today())
                 if current != seen:
                     if seen is not None:
                         yield "data: changed\n\n"
@@ -127,12 +138,14 @@ def create_app(folder: Path, today: Callable[[], date] = date.today) -> FastAPI:
         current, day = config(), today()
         phase = current.phase(day)
         chats = ChatStore(current.chats).list()
+        solved = solved_problems(current)
         return {
             "date": day.isoformat(),
             "folder": current.folder.name,
             "phase": phase and {"name": phase.name, "daysLeft": (phase.end - day).days},
             "reviews": review_summary(current, day),
-            "lanes": [lane_view(lane) for lane in current.lanes],
+            "lanes": [lane_view(lane, solved) for lane in current.lanes],
+            "checkIn": days.check_in(current, day),
             "mocks": [
                 {"id": chat.id, "title": chat.title, **_mock(chat.meta)}
                 for chat in chats
@@ -184,7 +197,7 @@ def create_app(folder: Path, today: Callable[[], date] = date.today) -> FastAPI:
             if item is None:
                 raise HTTPException(409, "That item changed in your plan. Refresh to see it.")
             write_text(lane.file, set_done(text, item, completion.done))
-        return lane_view(lane)
+        return lane_view(lane, solved_problems(config()))
 
     @app.get("/api/lanes/{lane_id}/library/{ref}")
     def open_module(lane_id: str, ref: str) -> FileResponse:
@@ -205,11 +218,35 @@ def create_app(folder: Path, today: Callable[[], date] = date.today) -> FastAPI:
         stats = await asyncio.to_thread(
             profiles.coding_stats,
             current.profiles,
-            current.cache / "profiles",
+            current.profile_cache,
             refresh=refresh,
             max_age=timedelta(hours=3),
         )
         return {"profiles": stats}
+
+    @app.post("/api/today/plan/{index}")
+    def tick_task(index: int, completion: Completion) -> dict[str, Any]:
+        """Tick one of today's free tasks; lane and review items tick themselves."""
+        try:
+            return days.set_task_done(config(), today(), index, completion.done)
+        except days.PlanError as exc:
+            raise HTTPException(409, str(exc)) from None
+
+    @app.post("/api/today/check")
+    async def check_solved() -> dict[str, list[str]]:
+        """Fetch again, if the last fetch is over half a minute old, the profiles of the coding
+        sites that Today's open items link problems on, so problems solved since show up."""
+        current = config()
+        linked = set().union(*(linked_platforms(lane) for lane in current.lanes))
+        handles = {site: handle for site, handle in current.profiles.items() if site in linked}
+        if handles:
+            await asyncio.to_thread(
+                profiles.coding_stats,
+                handles,
+                current.profile_cache,
+                max_age=_SOLVED_CHECK_AGE,
+            )
+        return {"checked": sorted(handles)}
 
     @app.get("/api/accounts")
     def get_accounts() -> list[dict[str, str]]:
@@ -266,14 +303,14 @@ def _warm_up() -> None:
         voice.warm_up()
 
 
-def _signature(config: Config) -> str:
-    """Changes whenever a file the pages show changes."""
+def _signature(config: Config, day: date) -> str:
+    """Changes whenever a file the pages show changes, and at midnight."""
     paths = [config.path, config.deck.path, config.review_log, *config.activity.logs]
     paths += [lane.file for lane in config.lanes]
-    folders = [config.chats, config.papers.folder]
+    folders = [config.chats, config.papers.folder, config.days]
     if config.activity.journal:
         folders.append(config.activity.journal)
-    marks = [_stamp(path) for path in paths]
+    marks = [day.isoformat(), *(_stamp(path) for path in paths)]
     for folder in folders:
         try:
             marks += [_stamp(path) for path in sorted(folder.iterdir())]

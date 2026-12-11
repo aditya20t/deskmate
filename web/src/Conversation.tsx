@@ -140,6 +140,7 @@ export function Conversation({ id, home }: ConversationProps) {
           try {
             const next = await api.startChat("Let's continue where we left off.", {
               continues: id,
+              prompted: true,
             });
             navigate(`/tutor/${next.id}`);
           } catch (problem) {

@@ -7,12 +7,12 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from . import reviews
+from . import days, reviews
 from .cards import parse_deck
 from .chats import Chat, ChatStore
 from .config import Config
 from .files import StudyFileError, read_text
-from .views import lane_view, review_summary
+from .views import lane_view, review_summary, solved_problems
 
 _RECENT_MOCKS = 3
 _MISSED_CARDS = 5
@@ -59,6 +59,9 @@ How to teach:
 - Greetings and small talk get a short, warm reply. Don't read files or start a lesson for them.
 - Talk like a sharp, friendly study partner. Keep replies short, and go deeper when asked.
 - When planning, be realistic about the time left and say what to drop.
+- The snapshot says which days the learner studied and how today's plan is going. Missed days
+  never pile up: today's work stays what fits today. Bring up a gap only when planning or when
+  they ask, and never with guilt; steer them back to today's plan when it helps.
 - Recommend only material you found in their files or through web search, with its link.
 - Notice what will matter later: a recurring misconception, a change in level, how they like to
   work. When they wrap up, propose adding it to their profile notes (the files named in the
@@ -83,6 +86,8 @@ What you can do in the app (the study tools):
 - add_paper, show_figure, show_page: when the learner shares a paper link or PDF, save it with
   add_paper, then read its text file. Show real figures and tables from the paper with show_figure
   (or show_page for a page region) instead of describing them.
+- set_day_plan: when the learner plans their day with you, save the plan they agree to. It shows
+  at the top of Today, and its lane and review items tick themselves.
 
 App rules:
 - Trust the snapshot over older information in the chat.
@@ -257,6 +262,26 @@ def _shown(config: Config, path: Path) -> str:
         return str(path)
 
 
+CHECK_IN_GUIDE = """\
+Plan the learner's day with them, so they study a little every day instead of facing a pile:
+1. Open with where they stand, in one or two lines from the snapshot: the days they studied, what
+   is left from the last plan, and the deadline that matters most. If they missed days, ask once,
+   briefly and without judgment, what got in the way. Ask how much time they have today and when
+   they will start. Then wait for the answer.
+2. Make a plan that fits that time, and no more. Never add up everything that was missed: carry
+   over what matters most, and say plainly what you dropped or moved to a later day. One or two
+   things done fully beat many started. Reviews come first when cards are due, in a sensible
+   number for the time.
+3. Save it with set_day_plan, with the start time they gave, and confirm in a line or two.
+4. If the snapshot shows the same pattern again (missed days, a start time not kept, plans left
+   half done), name it kindly, with the exact days and counts the snapshot gives, and suggest one
+   concrete change: a smaller daily minimum, a fixed
+   time, or a lighter plan on busy days. Then ask them to commit to it. When they agree, propose
+   adding it to their profile notes (the files named in the <learner_profile>), so later plans
+   keep to it.
+"""
+
+
 def study_snapshot(config: Config, today: date, chat_id: str = "") -> str:
     """Summarize the plan in a few lines, so the tutor knows where the learner stands.
 
@@ -269,8 +294,9 @@ def study_snapshot(config: Config, today: date, chat_id: str = "") -> str:
     reviews = review_summary(config, today)
     lines.append(f"Review cards due: {reviews['due']} of {reviews['total']}.")
     lines.append(f"Review deck: {config.deck.path}")
+    solved = solved_problems(config)
     for lane in config.lanes:
-        lines.append(_lane_line(lane_view(lane), str(lane.file)))
+        lines.append(_lane_line(lane_view(lane, solved), str(lane.file)))
     lines.append(f"Study folder: {config.folder}")
     lines.append(f"Saved papers: {config.papers.folder}")
     if config.papers.interests:
@@ -278,6 +304,7 @@ def study_snapshot(config: Config, today: date, chat_id: str = "") -> str:
     if config.tutor.also_read:
         shared = ", ".join(str(path) for path in config.tutor.also_read)
         lines.append(f"Also shared, read-only: {shared}")
+    lines += days.describe(days.check_in(config, today))
     lines += _missed_lines(config, today)
     lines += _mock_lines(config, chat_id)
     return "\n".join(lines)
@@ -346,7 +373,9 @@ def _lane_line(lane: dict[str, Any], file: str) -> str:
     name = " ".join(part for part in (item["code"], item["title"]) if part)
     detail = f" ({item['detail']})" if item["detail"] else ""
     access = ", read-only" if lane["readOnly"] else ""
+    solved = f" {lane['solvedNote']}" if lane["solvedNote"] else ""
     return (
         f'{lane["name"]}: {group["done"]} of {group["total"]} done in "{group["name"]}", '
         f"{lane['done']} of {lane['total']} overall. Next: {name}{detail}. File: {file}{access}."
+        f"{solved}"
     )

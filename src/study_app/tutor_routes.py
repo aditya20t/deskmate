@@ -34,6 +34,8 @@ class NewChat(BaseModel):
     text: Text
     continues: str = ""  # an imported chat to carry on from
     cards: list[CardId] = Field(default=[], max_length=50)  # just missed in Review, to go over
+    check_in: bool = False  # planning the day, from Today
+    prompted: bool = False  # the app wrote the text, from a button, so it isn't study on its own
 
 
 class NewMessage(BaseModel):
@@ -67,7 +69,11 @@ def tutor_router(tutor: Tutor, streams: Streams) -> APIRouter:
             meta["continues"] = message.continues
         if message.cards:
             meta["cards"] = list(dict.fromkeys(message.cards))
-        return _view(tutor, _act(lambda: tutor.start(message.text, meta=meta)))
+        if message.check_in:
+            meta["checkIn"] = True
+        return _view(
+            tutor, _act(lambda: tutor.start(message.text, meta=meta, prompted=message.prompted))
+        )
 
     @router.get("/chats/{chat_id}")
     async def get_chat(chat_id: str) -> dict[str, Any]:
@@ -121,7 +127,8 @@ def tutor_router(tutor: Tutor, streams: Streams) -> APIRouter:
         chat = _find(tutor, chat_id)
         if chat.kind != "mock" or chat.meta.get("state") != "ready":
             raise HTTPException(409, "This interview has already started.")
-        return _view(tutor, _act(lambda: tutor.send(chat_id, "I'm ready. Let's start.")))
+        start = "I'm ready. Let's start."
+        return _view(tutor, _act(lambda: tutor.send(chat_id, start, prompted=True)))
 
     @router.post("/mocks/{chat_id}/end")
     async def end_mock(chat_id: str) -> dict[str, Any]:

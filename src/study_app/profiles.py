@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 from .files import StudyFileError, write_text
 
@@ -88,11 +88,73 @@ def coding_stats(
         return [future.result() for future in futures]
 
 
+def solved_problems(handles: dict[str, str], cache_dir: Path) -> frozenset[str]:
+    """The problems the learner's profiles show as solved, as ``problem_key`` values.
+
+    Reads only what the last fetch cached, so it never waits on the network. LeetCode shares only
+    the latest accepted submissions; Codeforces shares every one.
+    """
+    solved: set[str] = set()
+    for platform, raw in handles.items():
+        handle = raw.strip()
+        if platform not in PLATFORMS or not handle:
+            continue
+        entry = _read_cache(_cache_path(cache_dir, platform, handle)) or {}
+        accepted = entry.get("accepted", [])
+        if isinstance(accepted, list):
+            solved.update(key for url in accepted if (key := problem_key(str(url))))
+    return frozenset(solved)
+
+
+def daily_activity(handles: dict[str, str], cache_dir: Path) -> dict[str, int]:
+    """Submissions or solves a day across the learner's profiles, from the cache alone."""
+    days: Counter[str] = Counter()
+    for platform, raw in handles.items():
+        handle = raw.strip()
+        if platform not in PLATFORMS or not handle or platform == "atcoder":
+            continue  # AtCoder's days are contest days, not practice
+        entry = _read_cache(_cache_path(cache_dir, platform, handle)) or {}
+        daily = entry.get("daily", {})
+        if isinstance(daily, dict):
+            days.update({str(day): int(count) for day, count in daily.items() if count})
+    return dict(days)
+
+
+def problem_key(url: str) -> str | None:
+    """Name a LeetCode or Codeforces problem the same way whichever link style points to it,
+    such as "leetcode/two-sum" or "codeforces/1800/A". None for any other link."""
+    try:
+        parts = urlsplit(url.strip())
+    except ValueError:
+        return None
+    host = parts.netloc.lower().removeprefix("www.")
+    path = [part for part in parts.path.split("/") if part]
+    if host == "leetcode.com" and len(path) >= 2 and path[0] == "problems":
+        return f"leetcode/{path[1].lower()}"
+    if host != "codeforces.com" or len(path) < 4:
+        return None
+    if path[:2] == ["problemset", "problem"]:
+        return f"codeforces/{path[2]}/{path[3].upper()}"
+    if path[0] in {"contest", "gym"} and path[2] == "problem":
+        return f"codeforces/{path[1]}/{path[3].upper()}"
+    if path[0] == "problemsets" and len(path) >= 5 and path[2] == "problem":
+        return f"codeforces/{path[1]}/{path[4].upper()}"
+    return None
+
+
+def site_name(platform: str) -> str:
+    return _SITES[platform].name
+
+
+def _cache_path(cache_dir: Path, platform: str, handle: str) -> Path:
+    return cache_dir / f"{platform}-{quote(handle, safe='')}.json"
+
+
 def _platform_stats(
     platform: str, handle: str, cache_dir: Path, refresh: bool, max_age: timedelta
 ) -> dict[str, Any]:
     site = _SITES[platform]
-    path = cache_dir / f"{platform}-{quote(handle, safe='')}.json"
+    path = _cache_path(cache_dir, platform, handle)
     cached = _read_cache(path)
     if cached and not refresh and _age(cached) < max_age:
         return cached
@@ -129,6 +191,7 @@ def _entry(platform: str, handle: str, **fields: Any) -> dict[str, Any]:
         "daily": {},
         "dailyKind": site.daily_kind,
         "recent": [],
+        "accepted": [],  # the page of every solved problem the site shares
         **fields,
     }
 
@@ -200,6 +263,12 @@ def _leetcode(handle: str) -> dict[str, Any]:
             )
             for row in data["recentAcSubmissionList"] or []
         ),
+        "accepted": sorted(
+            {
+                f"https://leetcode.com/problems/{row['titleSlug']}/"
+                for row in data["recentAcSubmissionList"] or []
+            }
+        ),
     }
 
 
@@ -227,6 +296,7 @@ def _codeforces(handle: str) -> dict[str, Any]:
         ],
         "daily": _last_year((_local_day(when), 1) for when, _, _ in solves),
         "recent": _recent(solves),
+        "accepted": sorted({url for _, _, url in solves}),
     }
 
 

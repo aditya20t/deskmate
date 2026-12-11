@@ -29,8 +29,9 @@ class Access:
 
     @classmethod
     def from_config(cls, config: Config) -> Access:
-        files = {config.deck.path}
-        readable = {*config.tutor.also_read, config.deck.path}
+        # The learner's notes about themselves are theirs to keep current, wherever they live.
+        files = {config.deck.path, *config.tutor.about_me}
+        readable = {*config.tutor.also_read, *files}
         locked = {config.data}
         for lane in config.lanes:
             readable.add(lane.file)
@@ -64,6 +65,8 @@ class Access:
             path = self.resolve(values.get("file_path") or ".")
             if self.can_write(path):
                 return "ask", ""
+            if self._protected(path):
+                return "deny", "Study App never changes files in a .git or .claude folder."
             return "deny", "The learner's settings keep that file read-only."
         return "deny", "That tool is not available in Study App."
 
@@ -80,7 +83,12 @@ class Access:
             return True
         if path == self.folder or not path.is_relative_to(self.folder):
             return False
-        return _PROTECTED_FOLDERS.isdisjoint(path.relative_to(self.folder).parts)
+        return not self._protected(path)
+
+    def _protected(self, path: Path) -> bool:
+        return path.is_relative_to(self.folder) and not _PROTECTED_FOLDERS.isdisjoint(
+            path.relative_to(self.folder).parts
+        )
 
     def label(self, path: Path) -> str:
         """A short name for a file: relative to the study folder, or just its own name."""

@@ -24,6 +24,7 @@ from study_app.chats import Chat, ChatStore
 from study_app.config import load_config
 from study_app.server import create_app
 from study_app.tutor import ChatNotFound, Tutor, TutorError
+from study_app.tutor_prompt import CHECK_IN_GUIDE, study_snapshot
 
 TODAY = date(2026, 12, 10)
 
@@ -511,6 +512,8 @@ def test_a_mock_card_shows_where_its_interview_is_now(home):
         with client.stream("GET", f"/api/chats/{mock_id}/live") as live:
             list(live.iter_lines())
         assert card()["state"] == "running"
+        opener = saved(home, mock_id)["messages"][0]
+        assert (opener["text"], opener["prompted"]) == ("I'm ready. Let's start.", True)
         store = ChatStore(home / ".study-app" / "chats")
         done = store.load(mock_id)
         done.meta |= {"state": "done", "score": 7}
@@ -815,3 +818,134 @@ async def test_a_scorecard_carries_a_strong_answer(home):
     assert tutor_tools._text('"quoted" and "more"') == '"quoted" and "more"'
     schema = FakeClaude.options[0].mcp_servers["study"]["tools"]["finish_mock"].input_schema
     assert "better_answer" in schema["required"]
+
+
+async def test_the_tutor_saves_the_day_plan_for_today(home):
+    items = [
+        {"kind": "lane", "lane": "Plan", "item": "P1-K1", "minutes": 40},
+        {"kind": "reviews", "cards": 5, "minutes": 10},
+        {"kind": "task", "text": "Watch the first 20 minutes", "minutes": 20},
+    ]
+    plan = {"items": items, "start": "8 pm", "note": '"Moved the paper to Sunday."'}
+    FakeClaude.scripts = [[("tool", "set_day_plan", plan), result()]]
+    tutor = make_tutor(home)
+    chat = await finish(tutor, tutor.start("Plan my day").id)
+    part = chat.messages[-1]["parts"][0]
+    assert part == {
+        "kind": "dayplan",
+        "date": "2026-12-10",
+        "start": "8 pm",
+        "note": "Moved the paper to Sunday.",
+        "done": 0,
+        "total": 3,
+        "minutes": 70,
+        "items": [
+            {"text": "Plan: P1-K1 Attention", "minutes": 40, "carried": None, "done": False},
+            {"text": "Review 5 cards", "minutes": 10, "carried": None, "done": False},
+            {"text": "Watch the first 20 minutes", "minutes": 20, "carried": None, "done": False},
+        ],
+    }
+    assert "Saved" in FakeClaude.results[0]["content"][0]["text"]
+    saved_plan = json.loads((home / ".study-app" / "days" / "2026-12-10.json").read_text())
+    assert (saved_plan["chat"], saved_plan["items"][0]["code"]) == (chat.id, "P1-K1")
+
+
+async def test_a_plan_the_app_cannot_keep_is_explained_to_the_tutor(home):
+    plan = {"items": [{"kind": "lane", "lane": "Plan", "item": "Z9", "minutes": 30}], "start": ""}
+    FakeClaude.scripts = [[("tool", "set_day_plan", plan), result()]]
+    tutor = make_tutor(home)
+    chat = await finish(tutor, tutor.start("Plan my day").id)
+    assert FakeClaude.results[0]["is_error"] is True
+    assert (
+        'Plan has no item "Z9". Use its code or title, such as: P1-K1 Attention'
+        in (FakeClaude.results[0]["content"][0]["text"])
+    )
+    assert chat.messages[-1]["parts"] == []
+    assert not (home / ".study-app" / "days").exists()
+
+
+def test_mock_interviews_cannot_plan_the_day(home):
+    assert tutor_tools.PREFIX + "set_day_plan" in tutor_tools.tool_names("chat")
+    assert tutor_tools.PREFIX + "set_day_plan" not in tutor_tools.tool_names("mock")
+
+
+async def test_a_check_in_chat_plans_the_day_and_does_not_count_as_study(home):
+    FakeClaude.scripts = [[result()], [result()]]
+    client = TestClient(
+        create_app(home, today=lambda: TODAY),
+        base_url="http://127.0.0.1",
+        headers={"X-Study-App": "1"},
+    )
+    with client:
+        chat = client.post("/api/chats", json={"text": "Plan today", "check_in": True}).json()
+        with client.stream("GET", f"/api/chats/{chat['id']}/live") as live:
+            list(live.iter_lines())
+        client.post(f"/api/chats/{chat['id']}/messages", json={"text": "An hour, from 8"})
+        with client.stream("GET", f"/api/chats/{chat['id']}/live") as live:
+            list(live.iter_lines())
+        check = client.get("/api/today").json()["checkIn"]
+    assert saved(home, chat["id"])["meta"]["checkIn"] is True
+    assert "<check_in>\n" + CHECK_IN_GUIDE + "</check_in>" in FakeClaude.prompts[0]
+    assert "<check_in>" not in FakeClaude.prompts[1]
+    assert check["studiedToday"] is False
+
+
+def test_the_snapshot_says_which_days_the_learner_studied(home):
+    snapshot = study_snapshot(load_config(home), TODAY)
+    assert (
+        "Study days: studied on 0 of the last 6 days (none). Nothing logged in the last 14 days. "
+        "Today: nothing logged yet.\nNo plan for today yet." in snapshot
+    )
+
+
+async def test_a_message_the_app_wrote_from_a_button_is_not_study_on_its_own(home, monkeypatch):
+    # Messages are stamped with the clock; keep it on the app's today, whatever day the test runs.
+    monkeypatch.setattr(tutor_module, "now", lambda: f"{TODAY}T20:00:00+05:30")
+    FakeClaude.scripts = [[result()], [result()], [result()]]
+    client = TestClient(
+        create_app(home, today=lambda: TODAY),
+        base_url="http://127.0.0.1",
+        headers={"X-Study-App": "1"},
+    )
+
+    def studied():
+        return client.get("/api/today").json()["checkIn"]["studiedToday"]
+
+    def wait(chat_id):
+        with client.stream("GET", f"/api/chats/{chat_id}/live") as live:
+            list(live.iter_lines())
+
+    with client:
+        opened = {"text": "Let's study P1-K1 Attention.", "prompted": True}
+        chat = client.post("/api/chats", json=opened).json()
+        wait(chat["id"])
+        assert saved(home, chat["id"])["messages"][0]["prompted"] is True
+        assert studied() is False  # opened from Today, then left
+        client.post(f"/api/chats/{chat['id']}/messages", json={"text": "Why scale by root d?"})
+        wait(chat["id"])
+        assert "prompted" not in saved(home, chat["id"])["messages"][2]
+        assert studied() is True
+        typed = client.post("/api/chats", json={"text": "Explain BPE"}).json()
+        wait(typed["id"])
+        assert "prompted" not in saved(home, typed["id"])["messages"][0]
+
+
+async def test_reading_a_saved_paper_starts_with_a_message_the_app_wrote(home):
+    config = load_config(home)
+    folder = config.papers.folder / "attention-2017"
+    folder.mkdir(parents=True)
+    (folder / "paper.pdf").write_bytes(b"%PDF-1.4")
+    meta = {"slug": "attention-2017", "title": "Attention", "added": "2026-12-10T09:00:00+05:30"}
+    (folder / "meta.json").write_text(json.dumps(meta))
+    FakeClaude.scripts = [[result()]]
+    client = TestClient(
+        create_app(home, today=lambda: TODAY),
+        base_url="http://127.0.0.1",
+        headers={"X-Study-App": "1"},
+    )
+    with client:
+        chat = client.post("/api/papers/attention-2017/read").json()
+        with client.stream("GET", f"/api/chats/{chat['id']}/live") as live:
+            list(live.iter_lines())
+    opener = saved(home, chat["id"])["messages"][0]
+    assert (opener["text"], opener["prompted"]) == ("Walk me through this paper.", True)

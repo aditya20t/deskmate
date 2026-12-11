@@ -9,6 +9,7 @@ import {
   type ReplyPart,
   type TutorReply,
 } from "./api";
+import { longDay } from "./dates";
 import { Inline } from "./Markdown";
 import { mockName } from "./mockTypes";
 import { Rich } from "./Rich";
@@ -91,6 +92,8 @@ function Part({ part, actions }: { part: ReplyPart; actions: PartActions }) {
           </figcaption>
         </figure>
       );
+    case "dayplan":
+      return <DayPlanCard part={part} />;
     case "scorecard":
       return (
         <section className="scorecard" aria-label="Scorecard">
@@ -112,6 +115,35 @@ function Part({ part, actions }: { part: ReplyPart; actions: PartActions }) {
         </section>
       );
   }
+}
+
+/** The plan the tutor saved, as it was saved; Today shows how it is going. */
+function DayPlanCard({ part }: { part: Extract<ReplyPart, { kind: "dayplan" }> }) {
+  const start = part.start ? `Start ${part.start}, about` : "About";
+  return (
+    <div className="attachment day-plan-card">
+      <div>
+        <p className="attachment-kind">Plan for {longDay(part.date)}</p>
+        <ul>
+          {part.items.map((item, index) => (
+            <li key={`${String(index)}-${item.text}`}>
+              <span>{item.text}</span>
+              <span className="day-meta">
+                {item.carried && <span className="carried">carried over</span>}
+                <span>{item.minutes} min</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+        <p className="attachment-note">
+          {start} {part.minutes} min.{part.note && ` ${part.note}`}
+        </p>
+      </div>
+      <Link to="/" className="button">
+        See it on Today
+      </Link>
+    </div>
+  );
 }
 
 function ScoreList({ title, items }: { title: string; items: string[] }) {

@@ -3,15 +3,17 @@ import {
   api,
   errorText,
   type Account,
+  type CheckIn,
+  type DayPlan,
   type Lane,
   type PlanItem,
   type Resource,
   type TodayData,
 } from "./api";
-import { count, longDay, shortDay } from "./dates";
+import { count, longDay, shortDay, weekdayName } from "./dates";
 import { useLive } from "./live";
 import { mockName } from "./mockTypes";
-import { Inline } from "./Markdown";
+import { Check, Inline } from "./Markdown";
 import { Problem } from "./Problem";
 import { Link, navigate } from "./router";
 
@@ -36,6 +38,28 @@ export function Today() {
   // Your files change in the tutor, an editor or another agent; show it as it happens.
   useLive(() => void load());
 
+  // Problems solved on LeetCode in another tab show up when you come back here.
+  useEffect(() => {
+    let last = 0;
+    const check = () => {
+      if (document.visibilityState !== "visible" || Date.now() - last < 5_000) return;
+      last = Date.now();
+      api.checkSolved().then(
+        ({ checked }) => {
+          if (checked.length > 0) void load();
+        },
+        () => undefined, // the site being down only means nothing new to show
+      );
+    };
+    check();
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [load]);
+
   if (!data) {
     return error ? <Problem message={error} retry={load} /> : <p className="loading">Loading</p>;
   }
@@ -55,7 +79,15 @@ export function Today() {
         )}
       </div>
       {error && <Problem message={error} retry={load} />}
-      <ReviewPanel reviews={data.reviews} newCards={data.newCards} />
+      <DayPanel
+        check={data.checkIn}
+        onTick={(plan) => setData({ ...data, checkIn: { ...data.checkIn, plan } })}
+      />
+      <ReviewPanel
+        reviews={data.reviews}
+        newCards={data.newCards}
+        primary={data.checkIn.plan !== null}
+      />
       {data.mocks.length > 0 && (
         <section aria-labelledby="mocks-heading">
           <h2 id="mocks-heading">Mock interviews</h2>
@@ -97,11 +129,210 @@ export function Today() {
   );
 }
 
+/** The day's plan, or the nudge to make one, with the last seven days at a glance. */
+function DayPanel({ check, onTick }: { check: CheckIn; onTick: (plan: DayPlan) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const { plan } = check;
+
+  const talk = async () => {
+    setBusy(true);
+    try {
+      if (plan?.chat) {
+        navigate(`/tutor/${plan.chat}`);
+        return;
+      }
+      const chat = await api.startChat(`Let's plan today, ${longDay(check.today)}.`, {
+        check_in: true,
+        prompted: true,
+      });
+      navigate(`/tutor/${chat.id}`);
+    } catch (problem) {
+      setError(errorText(problem));
+      setBusy(false);
+    }
+  };
+
+  // The tick shows at once; if it can't be saved, it goes back and says why.
+  const tick = async (before: DayPlan, index: number, done: boolean) => {
+    const items = before.items.map((item, at) => (at === index ? { ...item, done } : item));
+    onTick({ ...before, items, done: items.filter((item) => item.done).length });
+    setBusy(true);
+    try {
+      onTick(await api.tickTask(index, done));
+      setError("");
+    } catch (problem) {
+      onTick(before);
+      setError(errorText(problem));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const finished = plan !== null && plan.done === plan.total;
+  return (
+    <section className="panel day-panel" aria-labelledby="day-heading">
+      <div className="day-summary">
+        <h2 id="day-heading">
+          {plan ? (finished ? "Today's plan is done" : "Today's plan") : "Plan today"}
+        </h2>
+        <p>{plan ? planNote(plan) : standing(check)}</p>
+      </div>
+      <Week days={check.week} today={check.today} />
+      {plan ? (
+        <>
+          <ul className="day-items">
+            {plan.items.map((item, index) => (
+              <li key={`${String(index)}-${item.text}`} data-done={item.done}>
+                {item.kind === "task" ? (
+                  <input
+                    type="checkbox"
+                    checked={item.done}
+                    disabled={busy}
+                    aria-label={item.text}
+                    onChange={(event) => void tick(plan, index, event.target.checked)}
+                  />
+                ) : (
+                  <span
+                    className="day-box"
+                    role="img"
+                    aria-label={item.done ? "Done" : "To do"}
+                    title={
+                      item.kind === "reviews"
+                        ? "Ticks itself once you've reviewed this many cards today"
+                        : "Ticks itself once it's ticked in your plan or solved"
+                    }
+                  >
+                    {item.done && <Check />}
+                  </span>
+                )}
+                <span className="day-text">
+                  {item.text}
+                  {item.carried && (
+                    <>
+                      {" "}
+                      <span className="carried">from {weekday(item.carried, check.today)}</span>
+                    </>
+                  )}
+                </span>
+                <span className="day-meta">{item.minutes} min</span>
+              </li>
+            ))}
+          </ul>
+          {plan.note && <p className="note day-note">{plan.note}</p>}
+          <div className="day-actions">
+            <button type="button" className="quiet" disabled={busy} onClick={() => void talk()}>
+              Change plan
+            </button>
+          </div>
+        </>
+      ) : (
+        <div className="day-actions">
+          <button type="button" className="primary" disabled={busy} onClick={() => void talk()}>
+            Plan with the tutor
+          </button>
+        </div>
+      )}
+      {error && (
+        <p className="inline-problem" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** Where the learner stands, in a sentence or two, before today is planned. */
+function standing(check: CheckIn): string {
+  const parts: string[] = [];
+  if (check.streak >= 2) {
+    parts.push(`You've studied ${String(check.streak)} days in a row.`);
+  } else if (check.studiedToday) {
+    parts.push("You've made a start today.");
+  } else if (check.yesterday.studied) {
+    parts.push("You studied yesterday.");
+  } else if (check.lastStudied) {
+    parts.push(`Your last study day was ${weekday(check.lastStudied, check.today)}.`);
+  } else {
+    parts.push("Nothing logged in the last two weeks.");
+  }
+  const left = check.previous?.items.filter((item) => !item.done).length ?? 0;
+  if (check.previous && left > 0) {
+    const day = weekday(check.previous.date, check.today);
+    parts.push(`${count(left, "thing")} left from ${day}'s plan.`);
+  }
+  parts.push("Tell the tutor how much time you have, and it fits today to that.");
+  return parts.join(" ");
+}
+
+/** "Start 9 pm, about 75 min, 1 of 3 done." Each part stays on one line. */
+function planNote(plan: DayPlan): string {
+  const keep = (text: string) => text.replaceAll(" ", "\u00a0");
+  const parts = [
+    plan.start && keep(`Start ${plan.start}`),
+    keep(`about ${String(plan.minutes)} min`),
+  ];
+  if (plan.done < plan.total)
+    parts.push(keep(`${String(plan.done)} of ${String(plan.total)} done`));
+  const text = parts.filter(Boolean).join(", ");
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
+}
+
+/** "yesterday", a weekday within the week, or a date further back. */
+function weekday(iso: string, today: string): string {
+  const days = Math.round((Date.parse(today) - Date.parse(iso)) / 86_400_000);
+  if (days === 1) return "yesterday";
+  if (days < 7) return weekdayName(iso);
+  return shortDay(iso);
+}
+
+function Week({ days, today }: { days: CheckIn["week"]; today: string }) {
+  const studied = days.filter((day) => day.studied).length;
+  return (
+    <ol className="week" aria-label={`Studied on ${String(studied)} of the last 7 days`}>
+      {days.map((day) => {
+        const name = weekdayName(day.date);
+        const isToday = day.date === today;
+        return (
+          <li key={day.date} data-studied={day.studied} data-today={isToday}>
+            <span
+              className="week-box"
+              title={`${longDay(day.date)}: ${dayState(day.studied, isToday)}`}
+            >
+              {day.studied && <Check />}
+            </span>
+            <span className="week-name" aria-hidden="true">
+              {weekdayName(day.date, "narrow")}
+            </span>
+            <span className="visually-hidden">
+              {name}: {dayState(day.studied, isToday)}
+            </span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function dayState(studied: boolean, isToday: boolean): string {
+  if (studied) return "studied";
+  return isToday ? "nothing yet" : "nothing logged";
+}
+
 function daysLeft(days: number): string {
   return days === 0 ? "last day" : `${count(days, "day")} left`;
 }
 
-function ReviewPanel({ reviews, newCards }: { reviews: TodayData["reviews"]; newCards: number }) {
+function ReviewPanel({
+  reviews,
+  newCards,
+  primary,
+}: {
+  reviews: TodayData["reviews"];
+  newCards: number;
+  /** Until the day is planned, planning is the one main action on the page. */
+  primary: boolean;
+}) {
   return (
     <section className="panel review-panel" aria-labelledby="review-heading">
       <div className="review-summary">
@@ -115,7 +346,7 @@ function ReviewPanel({ reviews, newCards }: { reviews: TodayData["reviews"]; new
         </p>
       </div>
       {reviews.due > 0 && (
-        <Link to="/review" className="button primary">
+        <Link to="/review" className={primary ? "button primary" : "button"}>
           Start review
         </Link>
       )}
@@ -161,7 +392,7 @@ function LaneRow({ lane, onChange }: { lane: Lane; onChange: (lane: Lane) => voi
     setSaving(true);
     try {
       const name = [item.code, item.title].filter(Boolean).join(" ");
-      const chat = await api.startChat(`Let's study ${name}.`);
+      const chat = await api.startChat(`Let's study ${name}.`, { prompted: true });
       navigate(`/tutor/${chat.id}`);
     } catch (problem) {
       setError(errorText(problem));
@@ -180,11 +411,11 @@ function LaneRow({ lane, onChange }: { lane: Lane; onChange: (lane: Lane) => voi
         {next && (
           <>
             <h3>
-              <Inline text={next.title} />
+              <Inline text={next.title} solved={next.solved} />
             </h3>
             {next.detail && (
               <p className="detail">
-                <Inline text={next.detail} />
+                <Inline text={next.detail} solved={next.solved} />
               </p>
             )}
             <Resources lane={lane.id} item={next} />
@@ -202,6 +433,12 @@ function LaneRow({ lane, onChange }: { lane: Lane; onChange: (lane: Lane) => voi
       <div className="lane-side">
         {group && <Meter done={group.done} total={group.total} label={group.name} />}
         {lane.note && <p className="note">{lane.note}</p>}
+        {lane.solvedNote && (
+          <p className="note solved-note">
+            <Check />
+            <span>{lane.solvedNote}</span>
+          </p>
+        )}
         {(next || (finished && !lane.readOnly)) && (
           <div className="lane-actions">
             {next && (

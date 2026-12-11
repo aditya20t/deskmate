@@ -102,6 +102,14 @@ class Config:
     def cache(self) -> Path:
         return self.data / "cache"
 
+    @property
+    def profile_cache(self) -> Path:
+        return self.cache / "profiles"
+
+    @property
+    def days(self) -> Path:
+        return self.data / "days"
+
     def lane(self, lane_id: str) -> LaneConfig | None:
         return next((lane for lane in self.lanes if lane.id == lane_id), None)
 

@@ -95,6 +95,7 @@ def paper_router(config: Callable[[], Config], tutor: Tutor) -> APIRouter:
                 "Walk me through this paper.",
                 kind="paper",
                 meta={"paper": slug, "title": meta["title"]},
+                prompted=True,
             )
         except TutorError as exc:
             raise HTTPException(409, str(exc)) from None

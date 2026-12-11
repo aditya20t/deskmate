@@ -11,6 +11,8 @@ export interface PlanItem {
   code: string;
   title: string;
   detail: string;
+  /** Links to problems your coding profiles show as solved. */
+  solved: string[];
   modules: string[];
   watch: Resource[];
   read: Resource[];
@@ -26,6 +28,8 @@ export interface Lane {
   total: number;
   group: { name: string; done: number; total: number } | null;
   next: PlanItem | null;
+  /** Items counted done because their problems are solved, though the file isn't ticked yet. */
+  solvedNote: string;
 }
 
 export type MockType = "concept" | "coding" | "design" | "research";
@@ -56,6 +60,43 @@ export interface TodayData {
   lanes: Lane[];
   mocks: ({ id: string; title: string } & MockMeta)[];
   newCards: number;
+  checkIn: CheckIn;
+}
+
+/** One thing to do today. Lane and review items tick themselves; the learner ticks a task. */
+export interface DayPlanItem {
+  kind: "lane" | "reviews" | "task";
+  text: string;
+  minutes: number;
+  done: boolean;
+  /** The day it was first planned, when it was left undone then. */
+  carried?: string;
+}
+
+/** A day's plan, made with the tutor. */
+export interface DayPlan {
+  date: string;
+  chat: string;
+  start: string;
+  note: string;
+  items: DayPlanItem[];
+  done: number;
+  total: number;
+  minutes: number;
+}
+
+/** Where the learner stands as the day starts. */
+export interface CheckIn {
+  today: string;
+  studiedToday: boolean;
+  yesterday: { date: string; studied: boolean };
+  lastStudied: string | null;
+  /** Days in a row, up to today if studied, else up to yesterday. */
+  streak: number;
+  /** The last seven days, oldest first, ending today. */
+  week: { date: string; studied: boolean }[];
+  previous: (DayPlan & { studied: boolean }) | null;
+  plan: DayPlan | null;
 }
 
 export interface ReviewCard {
@@ -138,7 +179,10 @@ export type ReplyPart =
       pages: number;
     }
   | ({ kind: "figure" } & Figure)
-  | ({ kind: "scorecard" } & Scorecard);
+  | ({ kind: "scorecard" } & Scorecard)
+  | ({ kind: "dayplan" } & Pick<DayPlan, "date" | "start" | "note" | "total" | "minutes"> & {
+        items: { text: string; minutes: number; carried: string | null }[];
+      });
 
 /** A mock interview set up in a chat, with where that interview is now. */
 export type MockPart = { kind: "mock"; id: string; title: string } & Omit<MockMeta, "state"> & {
@@ -301,6 +345,10 @@ const query = (values: Record<string, string>) => new URLSearchParams(values).to
 export const api = {
   version: () => request<{ running: string; installed: string }>("/api/version"),
   today: () => request<TodayData>("/api/today"),
+  /** Ask the coding sites Today links problems on again, if the last look is half a minute old. */
+  checkSolved: () => request<{ checked: string[] }>("/api/today/check", {}),
+  tickTask: (index: number, done: boolean) =>
+    request<DayPlan>(`/api/today/plan/${String(index)}`, { done }),
   review: () => request<ReviewData>("/api/review"),
   accounts: () => request<Account[]>("/api/accounts"),
   rate: (card: ReviewCard, correct: boolean, answer: string) =>
@@ -317,8 +365,16 @@ export const api = {
   chats: () => request<ChatSummary[]>("/api/chats"),
   chat: (chat: string) => request<Chat>(`/api/chats/${chat}`),
   /** Start a chat; it can carry on from an imported chat, or go over cards missed in Review. */
-  startChat: (text: string, from: { continues?: string; cards?: string[] } = {}) =>
-    request<Chat>("/api/chats", { text, ...from }),
+  startChat: (
+    text: string,
+    from: {
+      continues?: string;
+      cards?: string[];
+      check_in?: boolean;
+      /** The app wrote the text, from a button, so it doesn't count as study on its own. */
+      prompted?: boolean;
+    } = {},
+  ) => request<Chat>("/api/chats", { text, ...from }),
   send: (chat: string, text: string, voice?: Delivery) =>
     request<Chat>(`/api/chats/${chat}/messages`, { text, voice }),
   answerChange: (chat: string, change: string, allow: boolean) =>
