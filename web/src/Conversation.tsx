@@ -256,8 +256,12 @@ function Foot(props: FootProps) {
       </div>
     );
   }
-  const last = chat.messages.at(-1);
-  const wrapUp = chat.kind !== "mock" && last?.role === "tutor" && last.state === "done";
+  // A planning chat has one job, and a mock interview its own way to end.
+  const study = chat.kind !== "mock" && !chat.meta.checkIn;
+  const answered = chat.messages.some(
+    (message) => message.role === "tutor" && message.state === "done",
+  );
+  const busy = running || sending;
   return (
     <Composer
       error={error}
@@ -267,20 +271,33 @@ function Foot(props: FootProps) {
       stop={props.stop}
       hint={props.hint}
       placeholder={chat.kind === "mock" ? "Answer, or press the mic and speak" : undefined}
-    >
-      {wrapUp && (
-        <button type="button" className="quiet wrap-up" onClick={() => void props.send(WRAP_UP)}>
-          Wrap up and save
-        </button>
-      )}
-    </Composer>
+      actions={
+        study &&
+        answered && (
+          <>
+            <button type="button" disabled={busy} onClick={() => void props.send(UPDATE_TODAY)}>
+              Update today's plan
+            </button>
+            <button type="button" disabled={busy} onClick={() => void props.send(WRAP_UP)}>
+              Wrap up and save
+            </button>
+          </>
+        )
+      }
+    />
   );
 }
 
+const UPDATE_TODAY =
+  "Update today's plan with what we've agreed here. Keep what's already on it unless I said " +
+  "otherwise, and tick any task I've finished. If I have no plan for today yet, ask how much " +
+  "time I have first.";
+
 const WRAP_UP =
   "Let's wrap up this session. Add review cards for anything we haven't carded yet, save a " +
-  "short journal entry if my study folder keeps one, and update my next step. If you learned " +
-  "something lasting about how I learn or what I keep getting wrong, add it to my profile notes.";
+  "short journal entry if my study folder keeps one, update my next step, and tick any task " +
+  "on today's plan that we finished. If you learned something lasting about how I learn or " +
+  "what I keep getting wrong, add it to my profile notes.";
 
 function Briefing({
   chat,

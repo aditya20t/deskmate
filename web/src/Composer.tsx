@@ -11,7 +11,8 @@ interface ComposerProps {
   placeholder?: string;
   /** Words that help speech recognition, such as the last question asked. */
   hint?: string;
-  children?: React.ReactNode;
+  /** Buttons for the chat as a whole, kept in reach above the message box. */
+  actions?: React.ReactNode;
 }
 
 export function Composer(props: ComposerProps) {
@@ -50,6 +51,7 @@ export function Composer(props: ComposerProps) {
   const shown = micError || error;
   return (
     <div className="composer">
+      {props.actions && <div className="chat-actions">{props.actions}</div>}
       {shown && (
         <p className="inline-problem" role="alert">
           {shown}
@@ -99,7 +101,6 @@ export function Composer(props: ComposerProps) {
           </button>
         )}
       </div>
-      {props.children}
     </div>
   );
 }

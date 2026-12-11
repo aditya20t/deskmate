@@ -9,7 +9,8 @@ intervals = [1, 3, 7, 16, 35]
 
 # One entry per thing you are studying. "file" is any Markdown file with "- [ ]" items.
 # Optional: section (only read under that heading), resources (JSON with links per item ID),
-# library (files per module number, such as "notes/{ref}_*.pdf"), read_only, note.
+# library (files per module number, such as "notes/{ref}_*.pdf"), read_only, note, and
+# lessons = true for the one lane where the tutor saves the lessons it plans with you.
 [[lanes]]
 id = "dsa"
 name = "DSA"
@@ -21,6 +22,14 @@ id = "ml"
 name = "ML concepts"
 file = "plan.md"
 section = "ML concepts"
+
+# Lessons you plan with the tutor, one section per topic. It adds them after you approve,
+# creating the file the first time.
+[[lanes]]
+id = "lessons"
+name = "Lessons"
+file = "lessons.md"
+lessons = true
 
 # The tutor works in your study folder; a CLAUDE.md there adds its own teaching rules.
 # It reads your files, searches the web, adds review cards and sets up mock interviews.

@@ -40,6 +40,8 @@ class LaneConfig:
     library: str | None  # absolute glob with {ref}, for example /notes/Module_{ref}_*.pdf
     read_only: bool
     note: str
+    # Where the tutor saves the lessons it plans with the learner, one section per topic.
+    lessons: bool = False
 
 
 @dataclass(frozen=True)
@@ -136,6 +138,13 @@ def load_config(folder: Path) -> Config:
     deck = _table(data, "deck")
     lanes = tuple(_lane(entry, folder) for entry in _tables(data, "lanes"))
     ids = [lane.id for lane in lanes]
+    lessons = [lane for lane in lanes if lane.lessons]
+    if len(lessons) > 1:
+        raise ConfigError("Only one [[lanes]] entry can have lessons = true.")
+    if lessons and lessons[0].read_only:
+        raise ConfigError(
+            f'Lane "{lessons[0].id}" holds lessons the tutor adds, so it cannot be read_only.'
+        )
     if len(ids) != len(set(ids)):
         raise ConfigError("Every [[lanes]] entry needs its own id.")
     return Config(
@@ -260,6 +269,7 @@ def _lane(entry: dict[str, Any], folder: Path) -> LaneConfig:
         library=str(_path(library, folder)) if library else None,
         read_only=entry.get("read_only", False) is True,
         note=entry.get("note", ""),
+        lessons=entry.get("lessons", False) is True,
     )
 
 

@@ -200,5 +200,12 @@ def _mock_now(tutor: Tutor, part: dict[str, Any]) -> dict[str, Any]:
 
 
 def _public(meta: dict[str, Any]) -> dict[str, Any]:
-    keys = ("type", "focus", "minutes", "state", "started", "finished", "score", "paper", "title")
-    return {key: meta[key] for key in keys if key in meta}
+    return {key: meta[key] for key in _PUBLIC if key in meta}
+
+
+# What the page may see of a chat's meta: a mock's brief and scorecard stay out of it.
+_PUBLIC = (
+    *("type", "focus", "minutes", "state", "started", "finished", "score"),  # a mock's
+    *("paper", "title"),  # a paper chat's
+    "checkIn",  # planning the day
+)

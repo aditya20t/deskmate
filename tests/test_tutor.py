@@ -18,7 +18,7 @@ from claude_agent_sdk import (
 )
 from fastapi.testclient import TestClient
 
-from deskmate import papers, reviews, tutor_tools
+from deskmate import days, papers, reviews, tutor_tools
 from deskmate import tutor as tutor_module
 from deskmate.chats import Chat, ChatStore
 from deskmate.config import load_config
@@ -878,6 +878,7 @@ async def test_a_check_in_chat_plans_the_day_and_does_not_count_as_study(home):
     )
     with client:
         chat = client.post("/api/chats", json={"text": "Plan today", "check_in": True}).json()
+        assert chat["meta"] == {"checkIn": True}  # the page leaves out the chat buttons
         with client.stream("GET", f"/api/chats/{chat['id']}/live") as live:
             list(live.iter_lines())
         client.post(f"/api/chats/{chat['id']}/messages", json={"text": "An hour, from 8"})
@@ -949,3 +950,66 @@ async def test_reading_a_saved_paper_starts_with_a_message_the_app_wrote(home):
             list(live.iter_lines())
     opener = saved(home, chat["id"])["messages"][0]
     assert (opener["text"], opener["prompted"]) == ("Walk me through this paper.", True)
+
+
+def test_the_snapshot_names_the_lessons_lane(home):
+    settings = home / ".deskmate" / "config.toml"
+    lane = '\n[[lanes]]\nid = "lessons"\nname = "Lessons"\nfile = "lessons.md"\nlessons = true\n'
+    settings.write_text(settings.read_text() + lane)
+    snapshot = study_snapshot(load_config(home), TODAY)
+    file = home / "lessons.md"
+    assert f"Lessons: no lessons planned yet. File: {file}. This is the lessons lane." in snapshot
+    file.write_text("# Lessons\n\n## Transformers\n\n- [ ] Positional encodings: RoPE (45 min)\n")
+    snapshot = study_snapshot(load_config(home), TODAY)
+    assert (
+        'Lessons: 0 of 1 done in "Transformers", 0 of 1 overall. '
+        f"Next: Positional encodings (RoPE (45 min)). File: {file}. This is the lessons lane."
+    ) in snapshot
+    assert "This is the lessons lane." not in snapshot.split("Lessons:")[0]
+
+
+async def test_the_tutor_ticks_a_task_on_today_s_plan(home):
+    task = {"kind": "task", "text": "Watch the first 20 minutes", "minutes": 20}
+    days.save_plan(load_config(home), TODAY, [task])
+    FakeClaude.scripts = [
+        [("tool", "tick_task", {"task": "Watch the first 20 minutes"}), result()],
+        [("tool", "tick_task", {"task": "Read the paper"}), result()],
+    ]
+    tutor = make_tutor(home)
+    chat = await finish(tutor, tutor.start("I watched it").id)
+    assert days.load_plan(load_config(home), TODAY)["items"][0]["done"] is True
+    await finish(tutor, tutor.send(chat.id, "And the paper").id)
+    assert FakeClaude.results[1]["is_error"] is True
+    assert 'no task "Read the paper"' in FakeClaude.results[1]["content"][0]["text"]
+    assert tutor_tools.PREFIX + "tick_task" not in tutor_tools.tool_names("mock")
+
+
+def test_today_s_items_start_their_chat_once(home):
+    FakeClaude.scripts = [[*stream("Let's go"), result()], [*stream("Again"), result()]]
+    items = [
+        {"kind": "lane", "lane": "Plan", "item": "P1-K1", "minutes": 40},
+        {"kind": "reviews", "cards": 5, "minutes": 10},
+    ]
+    days.save_plan(load_config(home), TODAY, items)
+    client = TestClient(
+        create_app(home, today=lambda: TODAY),
+        base_url="http://127.0.0.1",
+        headers={"X-Deskmate": "1"},
+    )
+    with client:
+        first = client.post("/api/today/plan/0/start").json()["chat"]
+        opened = client.get(f"/api/chats/{first}").json()
+        assert opened["title"] == "Let's study P1-K1 Attention."
+        assert opened["messages"][0]["prompted"] is True
+        assert client.post("/api/today/plan/0/start").json() == {"chat": first}
+        plan = client.get("/api/today").json()["checkIn"]["plan"]
+        assert plan["items"][0]["chat"] == first
+        refused = client.post("/api/today/plan/1/start")
+        assert (refused.status_code, refused.json()["detail"]) == (
+            409,
+            "Reviews start from the Review page.",
+        )
+        client.delete(f"/api/chats/{first}")
+        assert client.get("/api/today").json()["checkIn"]["plan"]["items"][0]["chat"] == ""
+        second = client.post("/api/today/plan/0/start").json()["chat"]
+        assert second != first

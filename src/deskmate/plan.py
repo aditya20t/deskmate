@@ -38,8 +38,9 @@ class SectionNotFound(Exception):
     """The configured heading is not in the plan file."""
 
 
-def parse_plan(text: str, section: str | None = None) -> list[Group]:
-    """Read checklist groups, optionally only those under one heading."""
+def parse_plan(text: str, section: str | None = None, *, titled: bool = False) -> list[Group]:
+    """Read checklist groups, optionally only those under one heading. An item with a code
+    splits into title and detail at its first ": ", and so does every item when ``titled``."""
     groups: list[Group] = []
     counts: dict[str, int] = {}
     fence = ""
@@ -75,13 +76,13 @@ def parse_plan(text: str, section: str | None = None) -> list[Group]:
             groups.append(Group(name, []))
         body = match["text"]
         counts[body] = counts.get(body, 0) + 1
-        groups[-1].items.append(_item(body, counts[body], match["mark"] != " ", index))
+        groups[-1].items.append(_item(body, counts[body], match["mark"] != " ", index, titled))
     if not found:
         raise SectionNotFound(section)
     return groups
 
 
-def _item(body: str, occurrence: int, done: bool, line: int) -> Item:
+def _item(body: str, occurrence: int, done: bool, line: int, titled: bool) -> Item:
     key = hashlib.sha256(f"{occurrence}:{body}".encode()).hexdigest()[:16]
     code, title, detail = "", body, ""
     refs: tuple[str, ...] = ()
@@ -92,6 +93,7 @@ def _item(body: str, occurrence: int, done: bool, line: int) -> Item:
         if trailing:
             refs = tuple(part.strip() for part in trailing["refs"].split(","))
             title = title[: trailing.start()]
+    if coded or titled:
         head, separator, tail = title.partition(": ")
         # A colon inside a link's text is not the end of the title.
         if separator and "[" not in head:

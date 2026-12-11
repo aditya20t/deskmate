@@ -1,11 +1,12 @@
 import json
+import re
 from datetime import date, timedelta
 
 import pytest
 
 from deskmate import days
 from deskmate.chats import Chat, ChatStore
-from deskmate.config import load_config
+from deskmate.config import ConfigError, load_config
 
 TODAY = date(2026, 12, 11)  # a Friday
 
@@ -24,6 +25,12 @@ read_only = true
 id = "nlp"
 name = "NLP"
 file = "nlp.md"
+
+[[lanes]]
+id = "lessons"
+name = "Lessons"
+file = "lessons.md"
+lessons = true
 
 [activity]
 journal = "journal"
@@ -313,3 +320,94 @@ def test_the_tutor_sees_how_long_an_item_has_slipped(home):
         "Thu 12-10 (start 8 pm): 0 of 1 done, nothing logged that day.",
         "Left from the last plan (Thu 12-10): DSA: C1-D7 Sliding window (first planned Wed 12-09).",
     ]
+
+
+LESSONS = """# Lessons
+
+## Transformers
+
+- [x] Attention basics: queries, keys and values (about 45 min)
+- [ ] Positional encodings: sinusoidal, learned, RoPE (about 45 min)
+- [ ] The transformer block: residuals, pre-norm, SwiGLU (about 45 min)
+"""
+
+
+def test_the_next_lesson_can_be_planned_by_name_and_ticks_itself(home):
+    (home / "lessons.md").write_text(LESSONS)
+    item = {"kind": "lane", "lane": "Lessons", "item": "positional encodings", "minutes": 45}
+    plan = days.save_plan(config(home), TODAY, [item])
+    assert plan["items"][0]["text"] == "Lessons: Positional encodings"
+    with pytest.raises(days.PlanError, match="Attention basics is already done in Lessons"):
+        days.save_plan(config(home), TODAY, [item | {"item": "Attention basics"}])
+    (home / "lessons.md").write_text(LESSONS.replace("- [ ] Positional", "- [x] Positional"))
+    assert days.check_in(config(home), TODAY)["plan"]["items"][0]["done"] is True
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        ('[[lanes]]\nid = "more"\nname = "More"\nfile = "more.md"\nlessons = true\n', "Only one"),
+        (None, 'Lane "lessons" holds lessons the tutor adds, so it cannot be read_only.'),
+    ],
+)
+def test_one_lessons_lane_that_the_tutor_can_write(home, extra, message):
+    settings = home / ".deskmate" / "config.toml"
+    text = settings.read_text()
+    if extra:
+        text = text.replace("[activity]", extra + "\n[activity]")
+    else:
+        text = text.replace("lessons = true", "lessons = true\nread_only = true")
+    settings.write_text(text)
+    with pytest.raises(ConfigError, match=re.escape(message)):
+        load_config(home)
+
+
+def test_each_item_says_how_its_chat_starts(home):
+    items = [
+        {"kind": "reviews", "cards": 3, "minutes": 10},
+        {"kind": "lane", "lane": "dsa", "item": "C1-D7", "minutes": 30},
+        {"kind": "task", "text": "Watch the first 20 minutes", "minutes": 20},
+    ]
+    days.save_plan(config(home), TODAY, items)
+    assert days.start_item(config(home), TODAY, 1)[1] == "Let's study C1-D7 Sliding window."
+    assert days.start_item(config(home), TODAY, 2)[1] == (
+        "Let's work on this from today's plan: Watch the first 20 minutes."
+    )
+    for index, message in ((0, "Review page"), (3, "no longer on today's plan")):
+        with pytest.raises(days.PlanError, match=message):
+            days.start_item(config(home), TODAY, index)
+
+
+def test_an_item_keeps_its_chat_when_the_plan_is_remade(home):
+    lane = {"kind": "lane", "lane": "dsa", "item": "C1-D7", "minutes": 30}
+    task = {"kind": "task", "text": "Warm up", "minutes": 10}
+    days.save_plan(config(home), TODAY, [lane, task])
+    item, _ = days.start_item(config(home), TODAY, 0)
+    days.remember_chat(config(home), TODAY, 0, item, "chat-1")
+    remade = days.save_plan(config(home), TODAY, [task, lane])
+    assert [item.get("chat") for item in remade["items"]] == [None, "chat-1"]
+    days.remember_chat(config(home), TODAY, 0, item, "chat-2")  # that item has moved
+    assert days.load_plan(config(home), TODAY)["items"][0].get("chat") is None
+
+
+def test_the_tutor_ticks_a_task_by_its_text(home):
+    items = [
+        {"kind": "lane", "lane": "dsa", "item": "C1-D7", "minutes": 30},
+        {"kind": "task", "text": "Watch the first 20 minutes", "minutes": 20},
+        {"kind": "task", "text": "Read section 3", "minutes": 20},
+    ]
+    days.save_plan(config(home), TODAY, items)
+    plan = days.tick_task(config(home), TODAY, "watch the first 20 minutes", True)
+    assert [item["done"] for item in plan["items"]] == [False, True, False]
+    plan = days.tick_task(config(home), TODAY, "section 3", True)
+    assert [item["done"] for item in plan["items"]] == [False, True, True]
+    plan = days.tick_task(config(home), TODAY, "Read section 3", False)
+    assert [item["done"] for item in plan["items"]] == [False, True, False]
+    message = (
+        'Today\'s plan has no task "C1-D7". Its tasks: Watch the first 20 minutes; Read section 3.'
+        " Lane and review items tick themselves."
+    )
+    with pytest.raises(days.PlanError, match=re.escape(message)):
+        days.tick_task(config(home), TODAY, "C1-D7", True)
+    with pytest.raises(days.PlanError, match="no plan for today"):
+        days.tick_task(config(home), TODAY + timedelta(days=1), "Read section 3", True)
