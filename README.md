@@ -99,6 +99,14 @@ Above the message box in every study chat are two buttons:
 - **Update today's plan** adds or changes what you agreed in the chat, keeping the rest of the plan.
 - **Wrap up and save** ends the session: review cards, a journal entry, your next step and ticks on today's plan.
 
+A study chat left without a wrap-up shows on Today under "Not wrapped up yet", once it has been quiet for an hour, with Wrap up and Skip.
+A session from an earlier day is saved under that day.
+Typing `/wrap` counts as a wrap-up too.
+
+From two days before each cycle in your settings ends, until six days after, Today offers a look-back with the tutor.
+It opens with the cycle in numbers: study days and the longest gap, day plans kept, reviews and mock scores.
+Then it asks what helped and what got in the way, proposes the next cycle's pace from the days you actually studied, and saves it to your progress file and profile notes once you approve.
+
 A day counts as studied when you review, chat, write notes, log in your daily log or practise on your coding profiles.
 Planning the day, and the opening message the app writes when you press a button, don't count on their own.
 Plans are kept in `.deskmate/days/`, one file a day.

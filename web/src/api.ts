@@ -52,6 +52,8 @@ export interface MockMeta {
 export interface ChatMeta extends MockMeta {
   /** Planning the day, started from Today. */
   checkIn?: boolean;
+  /** Looking back at this cycle, started from Today. */
+  lookBack?: string;
 }
 
 export interface TodayData {
@@ -69,6 +71,21 @@ export interface TodayData {
   mocks: ({ id: string; title: string } & MockMeta)[];
   newCards: number;
   checkIn: CheckIn;
+  /** Recent study sessions left without a wrap-up, newest first. */
+  unwrapped: { id: string; title: string; updated: string }[];
+  lookBack: LookBack | null;
+}
+
+/** A cycle ending or just ended, to look back at with the tutor. */
+export interface LookBack {
+  name: string;
+  end: string;
+  /** Negative once the cycle has ended. */
+  daysLeft: number;
+  /** The cycle that follows, if one is set. */
+  next: string;
+  /** The look-back chat, once it has been started. */
+  chat: string;
 }
 
 /** One thing to do today. Lane and review items tick themselves; the learner ticks a task. */
@@ -384,12 +401,17 @@ export const api = {
       continues?: string;
       cards?: string[];
       check_in?: boolean;
+      look_back?: boolean;
       /** The app wrote the text, from a button, so it doesn't count as study on its own. */
       prompted?: boolean;
     } = {},
   ) => request<Chat>("/api/chats", { text, ...from }),
-  send: (chat: string, text: string, voice?: Delivery) =>
-    request<Chat>(`/api/chats/${chat}/messages`, { text, voice }),
+  send: (chat: string, text: string, voice?: Delivery, prompted = false) =>
+    request<Chat>(`/api/chats/${chat}/messages`, { text, voice, prompted }),
+  /** The tutor saves the session: review cards, a journal entry and the next step. */
+  wrapUp: (chat: string) => request<Chat>(`/api/chats/${chat}/wrap-up`, {}),
+  /** Leave a session off Today's list of ones to wrap up. */
+  skipWrapUp: (chat: string) => request(`/api/chats/${chat}/wrap-up/skip`, {}),
   answerChange: (chat: string, change: string, allow: boolean) =>
     request(`/api/chats/${chat}/changes/${change}`, { allow }),
   removeCard: (chat: string, card: string) =>

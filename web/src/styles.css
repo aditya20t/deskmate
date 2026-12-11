@@ -318,7 +318,7 @@ main {
   color: var(--muted);
 }
 
-.review-panel {
+.action-panel {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -532,18 +532,70 @@ main {
 }
 
 /* The summary wraps before the button does, so Start review stays on the right. */
-.review-summary {
+.panel-summary {
   flex: 1 1 20rem;
 }
 
-.review-summary h2 {
+.panel-summary h2 {
   font-size: 1.5rem;
   letter-spacing: -0.01em;
 }
 
-.review-summary p {
+.panel-summary p {
   margin-top: 0.125rem;
   color: var(--muted);
+}
+
+/* Sessions left without a wrap-up, each with its own two buttons. */
+.unwrapped {
+  display: grid;
+  gap: 1rem;
+  padding: 1.5rem;
+}
+
+.unwrapped ul {
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+
+/* Lined up on the title's first line, which a phone may wrap. */
+.unwrapped li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: baseline;
+  gap: 0.25rem 1rem;
+  padding-top: 0.75rem;
+}
+
+.unwrapped li + li {
+  margin-top: 0.75rem;
+  border-top: 1px solid var(--line);
+}
+
+.unwrapped-title {
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.unwrapped-title:hover {
+  text-decoration: underline;
+}
+
+.unwrapped time {
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.unwrapped-actions {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.unwrapped > .inline-problem {
+  margin: 0;
 }
 
 .problems {
@@ -2455,12 +2507,22 @@ fieldset legend {
     padding-block: 1.5rem 3rem;
   }
 
-  .review-panel,
+  .action-panel,
+  .unwrapped,
   .lane {
     padding: 1.25rem;
   }
 
-  .review-panel .button,
+  .unwrapped li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .unwrapped-actions {
+    grid-column: 1 / -1;
+  }
+
+  .action-panel .button,
+  .action-panel > button,
   .reveal button {
     width: 100%;
   }

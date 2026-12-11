@@ -50,8 +50,8 @@ def activity(
     config: Config, first: date, last: date, chats: list[Chat] | None = None
 ) -> dict[str, dict[str, int]]:
     """What was done each day from ``first`` to ``last``: reviews, tutor and mock messages,
-    journal notes and log rows. Planning a day, or a message the app wrote for the learner from
-    a button, is not studying."""
+    journal notes and log rows. Planning a day, looking back at a cycle, or a message the app
+    wrote for the learner from a button, is not studying."""
     days: dict[str, dict[str, int]] = {
         (first + timedelta(days=n)).isoformat(): {"reviews": 0, "tutor": 0, "mocks": 0, "notes": 0}
         for n in range((last - first).days + 1)
@@ -59,7 +59,7 @@ def activity(
     for day, count in Counter(entry["day"] for entry in ratings_kept(config)).items():
         _add(days, day, "reviews", count)
     for chat in ChatStore(config.chats).list() if chats is None else chats:
-        if chat.meta.get("checkIn"):
+        if chat.meta.get("checkIn") or chat.meta.get("lookBack"):
             continue
         for message in chat.messages:
             if message["role"] == "learner" and message.get("at") and not message.get("prompted"):
