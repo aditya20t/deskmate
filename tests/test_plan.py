@@ -54,6 +54,15 @@ def test_keeps_links_and_uncoded_items_whole():
     )
 
 
+def test_a_titled_file_splits_every_item():
+    lessons = "## Transformers\n- [ ] Positional encodings: sinusoidal, RoPE (about 45 min)\n"
+    item = parse_plan(lessons, titled=True)[0].items[0]
+    assert (item.code, item.title) == ("", "Positional encodings")
+    assert item.detail == "sinusoidal, RoPE (about 45 min)"
+    linked = parse_plan(PLAN, "DSA queue", titled=True)[1].items[0]
+    assert linked.title == "[Arrays: part one](https://example.com/c) (M)"
+
+
 def test_ticks_exactly_one_of_two_identical_items():
     items = parse_plan(PLAN, "Concept queue")[0].items
     assert items[2].key != items[3].key

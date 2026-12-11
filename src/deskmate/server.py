@@ -27,7 +27,7 @@ from .live import Streams
 from .paper_routes import paper_problem, paper_router
 from .plan import Group, Item, set_done
 from .progress import progress
-from .tutor import Tutor
+from .tutor import Tutor, TutorError
 from .tutor_routes import tutor_router
 from .views import (
     card_view,
@@ -145,7 +145,7 @@ def create_app(folder: Path, today: Callable[[], date] = date.today) -> FastAPI:
             "phase": phase and {"name": phase.name, "daysLeft": (phase.end - day).days},
             "reviews": review_summary(current, day),
             "lanes": [lane_view(lane, solved) for lane in current.lanes],
-            "checkIn": days.check_in(current, day),
+            "checkIn": _check_in(days.check_in(current, day)),
             "mocks": [
                 {"id": chat.id, "title": chat.title, **_mock(chat.meta)}
                 for chat in chats
@@ -224,13 +224,41 @@ def create_app(folder: Path, today: Callable[[], date] = date.today) -> FastAPI:
         )
         return {"profiles": stats}
 
+    def _plan(plan: dict[str, Any]) -> dict[str, Any]:
+        """The plan, with the chat each item was started in only while that chat exists."""
+        items = [
+            item | {"chat": item["chat"] if tutor.find(item.get("chat") or "") else ""}
+            for item in plan["items"]
+        ]
+        return plan | {"items": items}
+
+    def _check_in(check: dict[str, Any]) -> dict[str, Any]:
+        return check | {"plan": check["plan"] and _plan(check["plan"])}
+
     @app.post("/api/today/plan/{index}")
     def tick_task(index: int, completion: Completion) -> dict[str, Any]:
         """Tick one of today's free tasks; lane and review items tick themselves."""
         try:
-            return days.set_task_done(config(), today(), index, completion.done)
+            return _plan(days.set_task_done(config(), today(), index, completion.done))
         except days.PlanError as exc:
             raise HTTPException(409, str(exc)) from None
+
+    @app.post("/api/today/plan/{index}/start")
+    async def start_item(index: int) -> dict[str, str]:
+        """The chat for one of today's items: the one it was started in, or a new one."""
+        current, day = config(), today()
+        try:
+            item, opener = days.start_item(current, day, index)
+        except days.PlanError as exc:
+            raise HTTPException(409, str(exc)) from None
+        if item.get("chat") and tutor.find(item["chat"]):
+            return {"chat": item["chat"]}
+        try:
+            chat = tutor.start(opener, prompted=True)
+        except TutorError as exc:
+            raise HTTPException(409, str(exc)) from None
+        days.remember_chat(current, day, index, item, chat.id)
+        return {"chat": chat.id}
 
     @app.post("/api/today/check")
     async def check_solved() -> dict[str, list[str]]:

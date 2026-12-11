@@ -495,6 +495,16 @@ main {
   white-space: nowrap;
 }
 
+/* Under the next item's text, so the minutes still line up. */
+.day-start {
+  grid-column: 2 / -1;
+  padding-block: 0.25rem 0.125rem;
+}
+
+.day-items [data-next="true"] .day-text {
+  font-weight: 600;
+}
+
 .day-note {
   grid-column: 1 / -1;
 }
@@ -1222,9 +1232,30 @@ a.solved {
   min-width: 2.75rem;
 }
 
-.composer > button {
-  justify-self: start;
-  margin: -0.25rem 0 -0.5rem -1.125rem;
+/* Wrap up and Update today stay in reach above the message box, wherever the chat is scrolled. */
+.chat-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.chat-actions button {
+  min-height: 2.25rem;
+  padding: 0 0.875rem;
+  border-color: var(--line);
+  border-radius: 999px;
+  font-size: 0.875rem;
+}
+
+.chat-actions button:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+@media (pointer: coarse) {
+  .chat-actions button {
+    min-height: 2.75rem;
+  }
 }
 
 main:has(.conversation) {
@@ -2447,10 +2478,6 @@ fieldset legend {
 
   .section-head button {
     margin-right: -1rem;
-  }
-
-  .composer > button {
-    margin-left: -1rem;
   }
 
   .welcome {

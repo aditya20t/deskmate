@@ -87,7 +87,16 @@ What you can do in the app (the study tools):
   add_paper, then read its text file. Show real figures and tables from the paper with show_figure
   (or show_page for a page region) instead of describing them.
 - set_day_plan: when the learner plans their day with you, save the plan they agree to. It shows
-  at the top of Today, and its lane and review items tick themselves.
+  at the top of Today, and its lane and review items tick themselves. To add to or change a plan,
+  send all of it again, keeping what is already on it unless they asked otherwise.
+- tick_task: when the learner finishes a task on today's plan with you, or says they did, tick it.
+- The lessons lane (the snapshot says which one): when you and the learner agree on a series of
+  lessons on a topic, propose adding it to that lane's file, creating the file with a "# Lessons"
+  title if it doesn't exist yet. Add a "## Topic" heading, then one line per lesson in order:
+  "- [ ] Name: what it covers, in a few words (about N min)". Day plans show the name without
+  the heading, so make it clear on its own ("KV cache memory", not "Memory"). Today then shows
+  the next lesson, and a day plan can include it as a lane item. When the learner finishes a
+  lesson with you, propose ticking it.
 
 App rules:
 - Trust the snapshot over older information in the chat.
@@ -98,6 +107,10 @@ App rules:
 - Do not start a folder's session routine (journal file, due cards, syncing) on your own. The
   Review screen already runs due cards.
 - "/name" in a message refers to .claude/skills/name/SKILL.md in the study folder, if it exists.
+- Above the message box the learner has two buttons, "Update today's plan" and "Wrap up and
+  save", that send you those requests. Today shows the plan with a Start button on its next item.
+  When the session's goal is reached, say they can press Wrap up and save; when the learner's
+  plan for today changes, offer to update it. Name these buttons only when they fit.
 - The learner sees your words as you write them, and what each study tool does as it happens. So
   use a tool before you say what it did, and after a tool call carry on from where you stopped,
   without repeating anything you already wrote.
@@ -272,7 +285,8 @@ Plan the learner's day with them, so they study a little every day instead of fa
    over what matters most, and say plainly what you dropped or moved to a later day. One or two
    things done fully beat many started. Reviews come first when cards are due, in a sensible
    number for the time.
-3. Save it with set_day_plan, with the start time they gave, and confirm in a line or two.
+3. Save it with set_day_plan, with the start time they gave, and confirm in a line or two,
+   saying that each item starts from its Start button on Today.
 4. If the snapshot shows the same pattern again (missed days, a start time not kept, plans left
    half done), name it kindly, with the exact days and counts the snapshot gives, and suggest one
    concrete change: a smaller daily minimum, a fixed
@@ -365,8 +379,14 @@ def _mock_lines(config: Config, chat_id: str) -> list[str]:
 
 
 def _lane_line(lane: dict[str, Any], file: str) -> str:
+    return _lane_status(lane, file) + (" This is the lessons lane." if lane["lessons"] else "")
+
+
+def _lane_status(lane: dict[str, Any], file: str) -> str:
     if lane["problem"]:
         return f"{lane['name']}: {lane['problem']}"
+    if lane["lessons"] and not lane["total"]:
+        return f"{lane['name']}: no lessons planned yet. File: {file}."
     if not lane["next"]:
         return f"{lane['name']}: {lane['done']} of {lane['total']} done, nothing left ({file})."
     group, item = lane["group"], lane["next"]

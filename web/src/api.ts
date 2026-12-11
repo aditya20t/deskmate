@@ -30,6 +30,8 @@ export interface Lane {
   next: PlanItem | null;
   /** Items counted done because their problems are solved, though the file isn't ticked yet. */
   solvedNote: string;
+  /** Where the tutor saves the lessons it plans with the learner. */
+  lessons: boolean;
 }
 
 export type MockType = "concept" | "coding" | "design" | "research";
@@ -44,6 +46,12 @@ export interface MockMeta {
   score?: number;
   paper?: string;
   title?: string;
+}
+
+/** What the page knows about any chat. */
+export interface ChatMeta extends MockMeta {
+  /** Planning the day, started from Today. */
+  checkIn?: boolean;
 }
 
 export interface TodayData {
@@ -71,6 +79,8 @@ export interface DayPlanItem {
   done: boolean;
   /** The day it was first planned, when it was left undone then. */
   carried?: string;
+  /** The chat it was started in from Today, while that chat exists. */
+  chat?: string;
 }
 
 /** A day's plan, made with the tutor. */
@@ -212,7 +222,7 @@ export interface ChatSummary {
   title: string;
   updated: string;
   kind: ChatKind;
-  meta: MockMeta;
+  meta: ChatMeta;
 }
 
 export interface Chat extends ChatSummary {
@@ -349,6 +359,9 @@ export const api = {
   checkSolved: () => request<{ checked: string[] }>("/api/today/check", {}),
   tickTask: (index: number, done: boolean) =>
     request<DayPlan>(`/api/today/plan/${String(index)}`, { done }),
+  /** The chat one of today's items was started in, or a new one for it. */
+  startItem: (index: number) =>
+    request<{ chat: string }>(`/api/today/plan/${String(index)}/start`, {}),
   review: () => request<ReviewData>("/api/review"),
   accounts: () => request<Account[]>("/api/accounts"),
   rate: (card: ReviewCard, correct: boolean, answer: string) =>

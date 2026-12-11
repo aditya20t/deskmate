@@ -75,6 +75,8 @@ While you chat, it can act for you:
 - Add review cards for what you just learned.
   They show in the chat, where you can remove any, and their first review is the next day.
 - Set up a mock interview, which then waits on Today until you start it.
+- Plan a series of lessons on a topic and, once you approve, save it to your lessons file.
+  Today shows the next lesson, and the tutor ticks each one off as you finish it.
 - Save a paper and show you its figures and tables, cropped from the real pages.
 
 Chats you had with Claude Code itself in the study folder show up under "From Claude Code".
@@ -87,8 +89,16 @@ The tutor says where you stand, asks once what got in the way if you missed days
 Then it makes a plan that fits that time, carries over what matters most from the last plan, and says what it dropped, so missed work never piles up.
 If the same thing keeps slipping, it names the pattern, suggests one change, and once you agree, proposes adding it to your profile notes.
 
-The plan shows at the top of Today.
-Plan items and reviews tick themselves as the work gets done; you tick other tasks yourself.
+The plan shows at the top of Today, and its next item has the one green button on the page: Start review, Start, or Continue when you have already started it.
+Start opens a tutor chat for that item, and Continue opens the same chat again.
+Plan items and reviews tick themselves as the work gets done; you tick other tasks yourself, or tell the tutor you finished them.
+A plan can include the next of your lessons.
+
+Above the message box in every study chat are two buttons:
+
+- **Update today's plan** adds or changes what you agreed in the chat, keeping the rest of the plan.
+- **Wrap up and save** ends the session: review cards, a journal entry, your next step and ticks on today's plan.
+
 A day counts as studied when you review, chat, write notes, log in your daily log or practise on your coding profiles.
 Planning the day, and the opening message the app writes when you press a button, don't count on their own.
 Plans are kept in `.deskmate/days/`, one file a day.

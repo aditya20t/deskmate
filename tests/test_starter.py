@@ -3,6 +3,7 @@ from datetime import date
 from deskmate.cards import parse_deck
 from deskmate.config import load_config, settings_path
 from deskmate.plan import parse_plan
+from deskmate.views import lane_view
 from deskmate.workspace import set_up
 
 
@@ -14,7 +15,13 @@ def test_the_sample_workspace_works(tmp_path):
     deck = parse_deck(config.deck.path.read_text())
     assert deck.problems == []
     assert [card.due for card in deck.due(date.today())] == [date.today()] * 3
-    assert all(parse_plan(lane.file.read_text(), lane.section) for lane in config.lanes)
+    plans = [lane for lane in config.lanes if not lane.lessons]
+    assert all(parse_plan(lane.file.read_text(), lane.section) for lane in plans)
+    lessons = config.lane("lessons")
+    # The tutor creates the lessons file when it first saves lessons.
+    assert lessons.lessons and not lessons.file.exists()
+    view = lane_view(lessons, frozenset())
+    assert (view["lessons"], view["problem"], view["total"], view["next"]) == (True, "", 0, None)
     assert config.papers.folder == tmp_path / "papers"
     assert (tmp_path / ".deskmate").stat().st_mode & 0o777 == 0o700
 
@@ -33,9 +40,9 @@ def test_a_folder_of_notes_gets_settings_but_no_samples(tmp_path):
     assert sorted(path.name for path in created) == ["cards.md", "config.toml"]
     assert not (tmp_path / "plan.md").exists()
     config = load_config(tmp_path)
-    assert config.lanes == ()
+    assert [lane.id for lane in config.lanes] == ["lessons"]  # the samples stay as examples only
     assert parse_deck(config.deck.path.read_text()).cards == []
-    assert "# [[lanes]]" in settings_path(tmp_path).read_text()
+    assert settings_path(tmp_path).read_text().count("# [[lanes]]") == 2
 
 
 def test_a_folder_with_settings_is_left_alone(tmp_path):

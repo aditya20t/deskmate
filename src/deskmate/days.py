@@ -136,6 +136,49 @@ def set_task_done(config: Config, day: date, index: int, done: bool) -> dict[str
     return _with_status(config, plan, solved_problems(config))
 
 
+def tick_task(config: Config, day: date, task: str, done: bool) -> dict[str, Any]:
+    """Tick or untick the day's task called ``task``: the tutor knows tasks by their text."""
+    plan = load_plan(config, day)
+    if plan is None:
+        raise PlanError("There is no plan for today yet.")
+    tasks = [(at, str(item.get("text", ""))) for at, item in enumerate(plan["items"])]
+    tasks = [(at, text) for at, text in tasks if plan["items"][at].get("kind") == "task"]
+    wanted = task.strip().casefold()
+    found = [at for at, text in tasks if text.casefold() == wanted] or [
+        at for at, text in tasks if wanted and wanted in text.casefold()
+    ]
+    if len(found) != 1:
+        names = "; ".join(text for _, text in tasks) or "none"
+        raise PlanError(
+            f'Today\'s plan has no task "{task}". Its tasks: {names}. '
+            "Lane and review items tick themselves."
+        )
+    return set_task_done(config, day, found[0], done)
+
+
+def start_item(config: Config, day: date, index: int) -> tuple[dict[str, Any], str]:
+    """The day's item ``index`` and the message that starts it in a chat. Reviews start in
+    Review instead."""
+    plan = load_plan(config, day)
+    if plan is None or not 0 <= index < len(plan["items"]):
+        raise PlanError("That item is no longer on today's plan.")
+    item = _with_status(config, plan, solved_problems(config))["items"][index]
+    if item["kind"] == "reviews":
+        raise PlanError("Reviews start from the Review page.")
+    if item["kind"] == "task":
+        return item, f"Let's work on this from today's plan: {item['text']}."
+    return item, f"Let's study {item.get('label') or item['text']}."
+
+
+def remember_chat(config: Config, day: date, index: int, item: dict[str, Any], chat: str) -> None:
+    """Keep the chat an item was started in, so it can be continued, unless the plan was remade
+    meanwhile and that item moved."""
+    plan = load_plan(config, day)
+    if plan and index < len(plan["items"]) and _identity(plan["items"][index]) == _identity(item):
+        plan["items"][index]["chat"] = chat
+        write_text(config.days / f"{day.isoformat()}.json", json.dumps(plan, indent=2) + "\n")
+
+
 def describe(check: dict[str, Any]) -> list[str]:
     """The check-in in a few lines, for the tutor's study snapshot."""
     today = date.fromisoformat(check["today"])
@@ -242,20 +285,23 @@ def _carry(
     earlier: dict[str, Any] | None,
     solved: frozenset[str],
 ) -> None:
-    """Mark items left undone in the last plan, and keep ticks from a plan remade the same day."""
+    """Mark items left undone in the last plan, and keep the ticks and chats of a plan remade
+    the same day."""
     missed: dict[tuple[str, str], str] = {}
     if previous:
         for item in _with_status(config, previous, solved)["items"]:
             if not item["done"] and item["kind"] != "reviews":
                 missed[_identity(item)] = item.get("carried") or previous["date"]
-    ticked = {
-        _identity(item) for item in (earlier or {}).get("items", []) if item.get("done") is True
-    }
+    before = (earlier or {}).get("items", [])
+    ticked = {_identity(item) for item in before if item.get("done") is True}
+    chats = {_identity(item): item["chat"] for item in before if item.get("chat")}
     for item in items:
         if since := missed.get(_identity(item)):
             item["carried"] = since
         if item["kind"] == "task" and _identity(item) in ticked:
             item["done"] = True
+        if chat := chats.get(_identity(item)):
+            item["chat"] = chat
 
 
 def _identity(item: dict[str, Any]) -> tuple[str, str]:
@@ -277,6 +323,8 @@ def _with_status(config: Config, plan: dict[str, Any], solved: frozenset[str]) -
                 lanes[lane.id] = _lane_items(lane)
             found = _find(lanes.get(lane.id, []) if lane else [], item)
             done = found is not None and item_done(found, solved)
+            if found is not None:
+                item = {**item, "label": _label(found)}
         elif kind == "reviews":
             done = reviewed >= _number(item.get("cards"), 1)
         else:

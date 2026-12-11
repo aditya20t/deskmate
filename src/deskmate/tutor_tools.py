@@ -48,7 +48,15 @@ def server(host: Callable[[], Host], kind: str) -> McpSdkServerConfig:
 
 
 _NAMES = {
-    False: ["add_cards", "create_mock", "add_paper", "show_figure", "show_page", "set_day_plan"],
+    False: [
+        "add_cards",
+        "create_mock",
+        "add_paper",
+        "show_figure",
+        "show_page",
+        "set_day_plan",
+        "tick_task",
+    ],
     True: ["add_cards", "finish_mock"],
 }
 
@@ -286,10 +294,32 @@ def _tools(host: Callable[[], Host]) -> list[SdkMcpTool[Any]]:
             "the work gets done. Confirm in a line or two; don't repeat the plan."
         )
 
-    return [
-        _safe(spec)
-        for spec in (add_cards, create_mock, add_paper, show_figure, show_page, set_day_plan)
-    ] + [_safe(finish_mock)]
+    @tool(
+        "tick_task",
+        "Tick a task on today's plan once the learner has finished it, or untick one. Only "
+        "tasks: lane and review items tick themselves.",
+        {
+            "type": "object",
+            "properties": {
+                "task": {
+                    "type": "string",
+                    "description": "The task's text, as the snapshot shows it.",
+                },
+                "done": {"type": "boolean", "description": "False to untick it."},
+            },
+            "required": ["task"],
+        },
+    )
+    async def tick_task(args: dict[str, Any]) -> dict[str, Any]:
+        current = host()
+        done = args.get("done", True) is not False
+        await asyncio.to_thread(
+            days.tick_task, current.config, current.today(), _text(args["task"]), done
+        )
+        return _reply("Done. Today shows it at once.")
+
+    specs = (add_cards, create_mock, add_paper, show_figure, show_page, set_day_plan, tick_task)
+    return [_safe(spec) for spec in specs] + [_safe(finish_mock)]
 
 
 _FULL_PAGE = {"top": 0.0, "bottom": 1.0, "left": 0.0, "right": 1.0}

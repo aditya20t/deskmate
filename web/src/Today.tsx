@@ -86,7 +86,9 @@ export function Today() {
       <ReviewPanel
         reviews={data.reviews}
         newCards={data.newCards}
-        primary={data.checkIn.plan !== null}
+        planned={
+          data.checkIn.plan?.items.some((item) => item.kind === "reviews" && !item.done) ?? false
+        }
       />
       {data.mocks.length > 0 && (
         <section aria-labelledby="mocks-heading">
@@ -169,7 +171,20 @@ function DayPanel({ check, onTick }: { check: CheckIn; onTick: (plan: DayPlan) =
     }
   };
 
+  // The chat an item was started in opens again, so coming back carries on where it was.
+  const start = async (index: number) => {
+    setBusy(true);
+    try {
+      const { chat } = await api.startItem(index);
+      navigate(`/tutor/${chat}`);
+    } catch (problem) {
+      setError(errorText(problem));
+      setBusy(false);
+    }
+  };
+
   const finished = plan !== null && plan.done === plan.total;
+  const next = plan ? plan.items.findIndex((item) => !item.done) : -1;
   return (
     <section className="panel day-panel" aria-labelledby="day-heading">
       <div className="day-summary">
@@ -183,7 +198,11 @@ function DayPanel({ check, onTick }: { check: CheckIn; onTick: (plan: DayPlan) =
         <>
           <ul className="day-items">
             {plan.items.map((item, index) => (
-              <li key={`${String(index)}-${item.text}`} data-done={item.done}>
+              <li
+                key={`${String(index)}-${item.text}`}
+                data-done={item.done}
+                data-next={index === next}
+              >
                 {item.kind === "task" ? (
                   <input
                     type="checkbox"
@@ -216,6 +235,24 @@ function DayPanel({ check, onTick }: { check: CheckIn; onTick: (plan: DayPlan) =
                   )}
                 </span>
                 <span className="day-meta">{item.minutes} min</span>
+                {index === next && (
+                  <div className="day-start">
+                    {item.kind === "reviews" ? (
+                      <Link to="/review" className="button primary">
+                        Start review
+                      </Link>
+                    ) : (
+                      <button
+                        type="button"
+                        className="primary"
+                        disabled={busy}
+                        onClick={() => void start(index)}
+                      >
+                        {item.chat ? "Continue" : "Start"}
+                      </button>
+                    )}
+                  </div>
+                )}
               </li>
             ))}
           </ul>
@@ -323,15 +360,16 @@ function daysLeft(days: number): string {
   return days === 0 ? "last day" : `${count(days, "day")} left`;
 }
 
+/** Reviews, for any time. The day's plan holds the page's one main action. */
 function ReviewPanel({
   reviews,
   newCards,
-  primary,
+  planned,
 }: {
   reviews: TodayData["reviews"];
   newCards: number;
-  /** Until the day is planned, planning is the one main action on the page. */
-  primary: boolean;
+  /** Today's plan has reviews still to do, and starts them from there. */
+  planned: boolean;
 }) {
   return (
     <section className="panel review-panel" aria-labelledby="review-heading">
@@ -345,8 +383,8 @@ function ReviewPanel({
             ` The tutor added ${count(newCards, "new card")} today, first review tomorrow.`}
         </p>
       </div>
-      {reviews.due > 0 && (
-        <Link to="/review" className={primary ? "button primary" : "button"}>
+      {reviews.due > 0 && !planned && (
+        <Link to="/review" className="button">
           Start review
         </Link>
       )}
@@ -388,17 +426,18 @@ function LaneRow({ lane, onChange }: { lane: Lane; onChange: (lane: Lane) => voi
     }
   };
 
-  const study = async (item: PlanItem) => {
+  const talk = async (text: string) => {
     setSaving(true);
     try {
-      const name = [item.code, item.title].filter(Boolean).join(" ");
-      const chat = await api.startChat(`Let's study ${name}.`, { prompted: true });
+      const chat = await api.startChat(text, { prompted: true });
       navigate(`/tutor/${chat.id}`);
     } catch (problem) {
       setError(errorText(problem));
       setSaving(false);
     }
   };
+  const study = (item: PlanItem) =>
+    talk(`Let's study ${[item.code, item.title].filter(Boolean).join(" ")}.`);
 
   const { next, group } = lane;
   return (
@@ -421,8 +460,9 @@ function LaneRow({ lane, onChange }: { lane: Lane; onChange: (lane: Lane) => voi
             <Resources lane={lane.id} item={next} />
           </>
         )}
-        {!next && !lane.problem && (
-          <h3>{lane.total > 0 ? "Everything here is done" : "No checklist items yet"}</h3>
+        {!next && !lane.problem && <h3>{emptyHeading(lane)}</h3>}
+        {!next && !lane.problem && lane.lessons && (
+          <p className="detail">Plan a series with the tutor, and the next lesson shows here.</p>
         )}
         {(lane.problem || error) && (
           <p className="inline-problem" role="alert">
@@ -439,8 +479,17 @@ function LaneRow({ lane, onChange }: { lane: Lane; onChange: (lane: Lane) => voi
             <span>{lane.solvedNote}</span>
           </p>
         )}
-        {(next || (finished && !lane.readOnly)) && (
+        {(next || lane.lessons || (finished && !lane.readOnly)) && (
           <div className="lane-actions">
+            {!next && lane.lessons && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void talk("Let's plan a series of lessons.")}
+              >
+                Plan lessons
+              </button>
+            )}
             {next && (
               <button type="button" disabled={saving} onClick={() => void study(next)}>
                 Study this
@@ -471,6 +520,11 @@ function LaneRow({ lane, onChange }: { lane: Lane; onChange: (lane: Lane) => voi
       </div>
     </article>
   );
+}
+
+function emptyHeading(lane: Lane): string {
+  if (lane.lessons) return lane.total > 0 ? "Every lesson here is done" : "No lessons planned yet";
+  return lane.total > 0 ? "Everything here is done" : "No checklist items yet";
 }
 
 function Resources({ lane, item }: { lane: string; item: NonNullable<Lane["next"]> }) {

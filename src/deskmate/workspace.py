@@ -96,15 +96,17 @@ def _starter(name: str) -> str:
 
 
 def _comment_out_lanes(config: str) -> str:
-    """Keep the sample [[lanes]] only as an example: this folder's own plans are unknown."""
+    """Keep the sample [[lanes]] only as examples: this folder's own plans are unknown. The
+    lessons lane stays, since the tutor fills it."""
     lines = config.splitlines(keepends=True)
-    start = next(i for i, line in enumerate(lines) if line.startswith("[[lanes]]"))
-    end = next(
-        i
-        for i in range(start, len(lines))
-        if lines[i].startswith("[") and "[[lanes]]" not in lines[i]
-    )
-    while lines[end - 1].startswith("#") or not lines[end - 1].strip():
-        end -= 1  # the next section's own comments stay as they are
-    lines[start:end] = [f"# {line}" if line.strip() else line for line in lines[start:end]]
+    for start in [i for i, line in enumerate(lines) if line.startswith("[[lanes]]")]:
+        end = next(
+            (i for i in range(start + 1, len(lines)) if lines[i].startswith("[")), len(lines)
+        )
+        while lines[end - 1].startswith("#") or not lines[end - 1].strip():
+            end -= 1  # the next entry's own comments stay as they are
+        block = lines[start:end]
+        if any(line.replace(" ", "").strip() == "lessons=true" for line in block):
+            continue
+        lines[start:end] = [f"# {line}" if line.strip() else line for line in block]
     return "".join(lines)

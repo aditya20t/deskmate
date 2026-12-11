@@ -74,7 +74,10 @@ def lane_view(lane: LaneConfig, solved: frozenset[str]) -> dict[str, Any]:
         "group": None,
         "next": None,
         "solvedNote": "",
+        "lessons": lane.lessons,
     }
+    if lane.lessons and not lane.file.exists():
+        return view  # no lessons planned yet: the tutor creates the file when it saves some
     try:
         groups = plan_groups(lane, read_text(lane.file))
     except StudyFileError as exc:
@@ -155,7 +158,8 @@ def _item_view(lane: LaneConfig, item: Item, solved: frozenset[str]) -> dict[str
 
 
 def plan_groups(lane: LaneConfig, text: str) -> list[Group]:
-    return parse_plan(text, lane.section)
+    # The tutor writes every lesson as "Name: what it covers".
+    return parse_plan(text, lane.section, titled=lane.lessons)
 
 
 def module(lane: LaneConfig, ref: str) -> Path | None:
