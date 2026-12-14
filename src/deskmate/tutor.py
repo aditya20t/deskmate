@@ -1,8 +1,8 @@
-"""Runs chats on the learner's own Claude Code.
+"""Runs chats on the learner's own Claude Code or Codex, whichever they chose.
 
-Claude Code keeps the sign-in. This app sends it messages, shows its replies as they arrive, and
-holds every file change until the learner approves it. Each chat keeps its Claude Code
-connection open for a while after a reply, so the next one starts quickly.
+Claude Code or Codex keeps the sign-in. This module sends it messages, shows its replies as they
+arrive, and holds every file change until the learner approves it. Each chat keeps its connection
+open for a while after a reply, so the next one starts quickly. Codex's side is in codex_tutor.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ from claude_agent_sdk import (
     get_session_info,
 )
 
-from . import accounts, claude_history, lookback, reviews, tutor_tools, wrapup
+from . import accounts, apps, claude_history, codex_tutor, lookback, reviews, tutor_tools, wrapup
 from .access import TOOLS, Access, describe_change
 from .cards import parse_deck
 from .chats import Chat, ChatStore, item_chat, now, title_for
@@ -53,7 +53,7 @@ _HISTORY_LIMIT = 40_000
 _BRIEF_LIMIT = 4_000
 _FOCUS_LIMIT = 200
 _FRAME_SECONDS = 0.05  # group quick updates, so a fast reply does not flood the page
-_IDLE_SECONDS = 15 * 60  # how long a chat's Claude Code connection stays open after a reply
+_IDLE_SECONDS = 15 * 60  # how long a chat's connection stays open after a reply
 END_MOCK = "Please end the interview now and give me my scorecard."
 
 
@@ -68,11 +68,14 @@ class ChatNotFound(Exception):
 class Turn:
     """One reply in progress."""
 
-    def __init__(self, tutor: Tutor, chat: Chat, reply: dict[str, Any], config: Config) -> None:
+    def __init__(
+        self, tutor: Tutor, chat: Chat, reply: dict[str, Any], config: Config, app: str
+    ) -> None:
         self.tutor = tutor
         self.chat = chat
         self.reply = reply
         self.config = config
+        self.app = app
         self.access = Access.from_config(config)
         self.task: asyncio.Task[None] | None = None
         self.stopping = False
@@ -109,6 +112,7 @@ class Turn:
         self.show({"kind": "scorecard", **result})
 
     def handle(self, message: Message) -> None:
+        """Show one of Claude Code's messages."""
         if isinstance(message, SystemMessage) and message.subtype == "init":
             self.chat.session = message.data.get("session_id", self.chat.session)
         elif isinstance(message, StreamEvent):
@@ -118,9 +122,9 @@ class Turn:
                 self.error_kind = message.error
             for block in message.content:
                 if isinstance(block, ToolUseBlock):
-                    self._step(block.name, block.input)
+                    self.step(block.name, block.input)
                 elif isinstance(block, TextBlock) and not message.error:
-                    self._settle(block.text)
+                    self.settle(block.text)
         elif isinstance(message, ResultMessage):
             self.chat.session = message.session_id or self.chat.session
             if message.is_error and not self.stopping:
@@ -136,12 +140,13 @@ class Turn:
                 self.parts[-1]["text"] += text
                 self.changed()
 
-    def _settle(self, text: str) -> None:
+    def settle(self, text: str) -> None:
         """Make sure a finished block is shown even if it never streamed."""
         if not any(part["kind"] == "text" and part["text"] == text for part in self.parts):
             self.show({"kind": "text", "text": text})
 
-    def _step(self, tool: str, values: dict[str, Any]) -> None:
+    def step(self, tool: str, values: dict[str, Any]) -> None:
+        """Show what the tutor looked at, in a word or two."""
         file = self.access.label(
             self.access.resolve(values.get("file_path") or values.get("path") or ".")
         )
@@ -198,13 +203,14 @@ class Turn:
 
     def fail(self, detail: str) -> None:
         self.reply["state"] = "failed"
-        self.reply["error"] = _explain(self.error_kind, detail)
+        self.reply["error"] = _explain(self.app, self.error_kind, detail)
 
 
 @dataclass(frozen=True)
 class _Setup:
-    """What a Claude Code connection was started with; a change needs a new connection."""
+    """What a connection was started with; a change needs a new connection."""
 
+    app: str
     folder: str
     model: str | None
     prompt: str
@@ -225,9 +231,25 @@ class _Connection:
             raise RuntimeError("No reply is running.")
         return self.turn
 
-    async def open(self, executable: str, config: Config, chat: Chat, resume: str | None) -> None:
+    @property
+    def ready(self) -> bool:
+        return self.client is not None
+
+    async def open(self, executable: str, config: Config, chat: Chat, resume: str | None) -> bool:
         self.client = ClaudeSDKClient(options=self._options(executable, config, chat, resume))
         await self.client.connect()
+        return True
+
+    async def run(self, turn: Turn, prompt: str) -> None:
+        """Send one message and show the reply until it ends."""
+        assert self.client is not None
+        await self.client.query(prompt)
+        async for message in self.client.receive_response():
+            turn.handle(message)
+
+    async def interrupt(self) -> None:
+        if self.client is not None:
+            await self.client.interrupt()
 
     async def close(self) -> None:
         if self.closer:
@@ -291,7 +313,7 @@ class Tutor:
         self._config = config
         self.today = today
         self._turns: dict[str, Turn] = {}
-        self._connections: dict[str, _Connection] = {}
+        self._connections: dict[str, _Connection | codex_tutor.CodexConnection] = {}
 
     def chats(self) -> list[Chat]:
         config = self._config()
@@ -457,11 +479,11 @@ class Tutor:
         turn.stopping = True
         turn.decline_all()
         connection = self._connections.get(chat_id)
-        if connection is None or connection.client is None:
+        if connection is None or not connection.ready:
             turn.task.cancel()  # Still starting up, so there is nothing to interrupt.
         else:
             with suppress(Exception):
-                await asyncio.wait_for(connection.client.interrupt(), timeout=3)
+                await asyncio.wait_for(connection.interrupt(), timeout=3)
         _, pending = await asyncio.wait({turn.task}, timeout=3)
         if pending:
             turn.task.cancel()
@@ -510,23 +532,28 @@ class Tutor:
             learner["voice"] = voice
         if prompted:
             learner["prompted"] = True
-        prompt = self._prompt(config, chat, text, voice)
+        app = apps.chosen(config)
+        prompt = self._prompt(config, chat, text, voice, app)
+        chat.meta["app"] = app
         reply: dict[str, Any] = {"role": "tutor", "state": "running", "parts": [], "error": ""}
         chat.messages += [learner, reply]
         if wraps or wrapup.wraps(text):
             chat.meta["wrapped"] = len(chat.messages)
         chat.touch()
         self._store().save(chat)
-        turn = Turn(self, chat, reply, config)
+        turn = Turn(self, chat, reply, config, app)
         self._turns[chat.id] = turn
         turn.task = asyncio.create_task(self._run(turn, config, prompt))
         return chat
 
-    def _prompt(self, config: Config, chat: Chat, text: str, voice: dict[str, Any] | None) -> str:
+    def _prompt(
+        self, config: Config, chat: Chat, text: str, voice: dict[str, Any] | None, app: str
+    ) -> str:
         """Build the message: what the tutor needs to know, then what the learner wrote."""
         blocks: list[str] = []
-        connected = chat.id in self._connections
-        if not connected and not self._resumable(config, chat):
+        connection = self._connections.get(chat.id)
+        connected = connection is not None and connection.setup.app == app
+        if not connected and not self._resumable(config, chat, app):
             chat.session = ""
             chat.snapshot = ""
             chat.meta.pop("profile", None)  # a new session has seen neither
@@ -568,20 +595,27 @@ class Tutor:
             blocks.append("The learner wrote:")  # otherwise Claude Code runs it as a command
         return "\n\n".join([*blocks, text])
 
-    def _resumable(self, config: Config, chat: Chat) -> bool:
-        # Claude Code clears old sessions, so the app keeps its own copy of every chat.
-        return bool(chat.session) and get_session_info(chat.session, str(config.folder)) is not None
+    def _resumable(self, config: Config, chat: Chat, app: str) -> bool:
+        """Whether the chat's session can carry on in ``app``. The apps clear old sessions, and a
+        session from one app can't go on in the other, so the app keeps its own copy of chats."""
+        if not chat.session or chat.meta.get("app", "claude") != app:
+            return False
+        if app == "codex":
+            return codex_tutor.has_thread(chat.session)
+        return get_session_info(chat.session, str(config.folder)) is not None
 
     async def _run(self, turn: Turn, config: Config, prompt: str) -> None:
         connection: _Connection | None = None
         try:
-            connection = await self._connect(turn, config)
+            connection, carried_on = await self._connect(turn, config)
             connection.turn = turn
-            client = connection.client
-            assert client is not None
-            await client.query(prompt)
-            async for message in client.receive_response():
-                turn.handle(message)
+            if not carried_on:
+                # The session it had is gone after all, so the chat so far comes along.
+                history = _history(turn.chat.messages[:-2])
+                if history:
+                    earlier = f"<earlier_conversation>\n{history}\n</earlier_conversation>"
+                    prompt = f"{earlier}\n\n{prompt}"
+            await connection.run(turn, prompt)
         except asyncio.CancelledError:
             turn.stopping = True
             await self._disconnect(turn.chat.id)
@@ -598,26 +632,28 @@ class Tutor:
                 connection.turn = None
             await self._finish(turn)
 
-    async def _connect(self, turn: Turn, config: Config) -> _Connection:
-        """Reuse the chat's open connection, or open one (resuming its session if it can)."""
-        chat = turn.chat
-        setup = _Setup(
-            str(config.folder), config.tutor.model, system_prompt(config, chat), chat.kind
-        )
+    async def _connect(
+        self, turn: Turn, config: Config
+    ) -> tuple[_Connection | codex_tutor.CodexConnection, bool]:
+        """Reuse the chat's open connection, or open one (resuming its session if it can).
+        Also says whether the session it expected was there."""
+        chat, app = turn.chat, turn.app
+        model = config.tutor.codex_model if app == "codex" else config.tutor.model
+        setup = _Setup(app, str(config.folder), model, system_prompt(config, chat), chat.kind)
         connection = self._connections.get(chat.id)
         if connection and connection.closer:
             connection.closer.cancel()
-        if connection and connection.client and connection.setup == setup:
-            return connection
+        if connection and connection.ready and connection.setup == setup:
+            return connection, True
         await self._disconnect(chat.id)
-        executable = shutil.which("claude")
+        executable = shutil.which(app)
         if executable is None:
-            raise TutorError("Claude Code isn't installed. Today shows how to get it.")
-        connection = _Connection(setup)
+            raise TutorError(f"{apps.NAMES[app]} isn't installed. Today shows how to get it.")
+        connection = codex_tutor.CodexConnection(setup) if app == "codex" else _Connection(setup)
         self._connections[chat.id] = connection
         connection.turn = turn
-        await connection.open(executable, config, chat, chat.session or None)
-        return connection
+        carried_on = await connection.open(executable, config, chat, chat.session or None)
+        return connection, carried_on
 
     async def _disconnect(self, chat_id: str) -> None:
         connection = self._connections.pop(chat_id, None)
@@ -629,8 +665,8 @@ class Tutor:
             part for part in turn.parts if part["kind"] != "text" or part["text"].strip()
         ]
         failed = turn.reply["state"] == "failed" and turn.error_kind != "app"
-        if failed and await asyncio.to_thread(_signed_out):
-            turn.reply["error"] = _SIGNED_OUT
+        if failed and await asyncio.to_thread(_signed_out, turn.app):
+            turn.reply["error"] = _signed_out_text(turn.app)
         if turn.stopping:
             _stop(turn.reply)
         elif turn.reply["state"] == "running":
@@ -649,11 +685,6 @@ class Tutor:
             turn.changed()
 
 
-_SIGNED_OUT = (
-    "Claude Code is signed out. Run `claude auth login` in your terminal, then send this again."
-)
-
-
 def _stop(reply: dict[str, Any]) -> None:
     reply["state"] = "stopped"
     for part in reply["parts"]:
@@ -661,17 +692,26 @@ def _stop(reply: dict[str, Any]) -> None:
             part["state"] = "declined"
 
 
-def _signed_out() -> bool:
-    return accounts.check(accounts.TOOLS[0]).state == "signed_out"
+def _signed_out(app: str) -> bool:
+    tool = next(tool for tool in accounts.TOOLS if tool.id == app)
+    return accounts.check(tool).state == "signed_out"
 
 
-def _explain(kind: str, detail: str) -> str:
+def _signed_out_text(app: str) -> str:
+    tool = next(tool for tool in accounts.TOOLS if tool.id == app)
+    return (
+        f"{tool.name} is signed out. Run `{tool.sign_in}` in your terminal, then send this again."
+    )
+
+
+def _explain(app: str, kind: str, detail: str) -> str:
     detail = detail.strip()
     if kind == "authentication_failed":
-        return _SIGNED_OUT
+        return _signed_out_text(app)
     if kind == "rate_limit":
-        return detail or "You've reached your Claude plan's limit for now. Try again later."
-    return detail or "Claude Code stopped without an answer. Send your message again."
+        plan = "Claude" if app == "claude" else "ChatGPT"
+        return detail or f"You've reached your {plan} plan's limit for now. Try again later."
+    return detail or f"{apps.NAMES[app]} stopped without an answer. Send your message again."
 
 
 def _history(messages: list[dict[str, Any]]) -> str:

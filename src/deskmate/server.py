@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StringConstraints
 
-from . import accounts, days, grading, lookback, papers, profiles, reviews, voice, wrapup
+from . import accounts, apps, days, grading, lookback, papers, profiles, reviews, voice, wrapup
 from .cards import parse_deck
 from .chats import Chat, ChatStore, item_chat
 from .config import Config, ConfigError, LaneConfig, load_config
@@ -57,6 +57,10 @@ class Check(BaseModel):
     answer: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20_000)
     ]
+
+
+class TutorChoice(BaseModel):
+    app: apps.App
 
 
 class Completion(BaseModel):
@@ -293,8 +297,15 @@ def create_app(folder: Path, today: Callable[[], date] = date.today) -> FastAPI:
         return {"checked": sorted(handles)}
 
     @app.get("/api/accounts")
-    def get_accounts() -> list[dict[str, str]]:
-        return accounts.check_accounts()
+    def get_accounts() -> dict[str, Any]:
+        """The tutor apps, whether each is signed in, and which one the tutor runs on."""
+        return {"accounts": accounts.check_accounts(), "tutor": apps.chosen(config())}
+
+    @app.post("/api/tutor-app")
+    def choose_tutor_app(choice: TutorChoice) -> dict[str, str]:
+        """Run the tutor on this app from the next message on, in every chat."""
+        apps.choose(config(), choice.app)
+        return {"tutor": choice.app}
 
     @app.get("/api/voice")
     async def voice_status() -> dict[str, Any]:

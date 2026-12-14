@@ -47,11 +47,12 @@ class LaneConfig:
 @dataclass(frozen=True)
 class TutorConfig:
     also_read: tuple[Path, ...]
-    model: str | None
+    model: str | None  # for Claude Code
     instructions: str
     # The learner's own notes about themselves (goals, level, how they learn, shaky areas),
     # which the tutor reads at the start of every chat.
     about_me: tuple[Path, ...] = ()
+    codex_model: str | None = None
 
 
 @dataclass(frozen=True)
@@ -225,6 +226,7 @@ def _tutor(data: dict[str, Any], folder: Path) -> TutorConfig:
         model=_optional(entry, "model", "[tutor]"),
         instructions=_optional(entry, "instructions", "[tutor]") or "",
         about_me=tuple(_path(path, folder) for path in _texts(entry, "about_me", "[tutor]")),
+        codex_model=_optional(entry, "codex_model", "[tutor]"),
     )
 
 

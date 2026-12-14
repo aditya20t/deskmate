@@ -889,6 +889,31 @@ a.solved {
   font-weight: 600;
 }
 
+/* With both apps signed in, each is a choice, and its radio button takes the dot's place. */
+.accounts li.choosable {
+  align-items: center;
+}
+
+.accounts li.choosable::before {
+  display: none;
+}
+
+.accounts li.choosable label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.25rem;
+  cursor: pointer;
+}
+
+.accounts li.choosable input {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
 .accounts li span,
 .checking {
   color: var(--muted);

@@ -1,23 +1,45 @@
 # Deskmate
 
-A local study desk on top of your own Markdown plan and flashcards, with a tutor that runs on your own Claude Code.
+A study desk that runs on your own computer, on top of your own Markdown plan and flashcards, with a tutor that runs on your own Claude Code or Codex.
 
-It opens on what to do today, runs your flashcard reviews, and writes the results back to your files.
+![Today: the day's plan, reviews due and the next item in each plan](docs/screenshots/today.png)
+
+Deskmate opens on what to do today, runs your flashcard reviews, and writes the results back to your files.
 Your plan and cards stay plain Markdown, so you, Claude Code and Codex can all keep editing them.
+Deskmate itself has no account, no server to host and no database: everything lives in one folder you choose.
 
-- Today: your plan for the day, due reviews, mock interviews ready to start, and the next item in each plan.
-- Review: flashcards, answered by typing or speaking, with an optional check by the tutor.
-- Tutor: chat to learn, get quizzed or plan. It adds review cards as you go and sets up mock interviews.
-- Mocks: timed concept, coding, system design and research interviews, ending with a score and what to fix.
-- Papers: paste an arXiv or OpenReview link, or a PDF, and the tutor walks you through it with the paper's real figures.
-- Progress: an activity calendar, your review deck, mock scores, plans, and your LeetCode, Codeforces and AtCoder profiles.
+- **Today**: your plan for the day, made with the tutor to fit the time you have, due reviews, and the next item in each plan.
+- **Tutor**: chat to learn, get quizzed or plan. It adds review cards as you go, plans series of lessons, and sets up mock interviews.
+- **Review**: spaced-repetition flashcards, answered by typing or speaking, with an optional check of your answer by the tutor.
+- **Mocks**: timed concept, coding, system design and research interviews, ending with a score and what to fix.
+- **Papers**: paste an arXiv or OpenReview link, or a PDF, and the tutor walks you through it with the paper's real figures.
+- **Progress**: an activity calendar, your review deck, mock scores, plans, and your LeetCode, Codeforces and AtCoder profiles.
 
-## Run it
+| Tutor | Review |
+| --- | --- |
+| ![A tutor chat with math, code and review cards it added](docs/screenshots/tutor.png) | ![A flashcard with the answer checked by the tutor](docs/screenshots/review.png) |
+| **Papers** | **Progress** |
+| ![A paper walk-through with one of its figures](docs/screenshots/papers.png) | ![The activity calendar and review deck](docs/screenshots/progress.png) |
 
-You need [uv](https://docs.astral.sh/uv/) and Node.js 20.19 or newer.
-The tutor needs [Claude Code](https://claude.com/claude-code), signed in to your own plan.
+It has a dark theme and works on a phone too.
+
+<p align="center">
+  <img src="docs/screenshots/today-dark.png" alt="Today in the dark theme" width="62%">
+  &nbsp;
+  <img src="docs/screenshots/tutor-phone.png" alt="A tutor chat on a phone" width="19%">
+</p>
+
+## Get started
+
+You need:
+
+- macOS or Linux.
+- [uv](https://docs.astral.sh/uv/) and Node.js 20.19 or newer.
+- [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://developers.openai.com/codex/cli), installed and signed in to your own plan.
 
 ```sh
+git clone https://github.com/aditya20t/deskmate.git
+cd deskmate
 cd web && npm install && npm run build && cd ..
 uv run deskmate ~/study
 ```
@@ -26,6 +48,16 @@ Give it the folder you study in.
 A new or empty folder gets a sample plan and deck.
 A folder that already has notes gets only the app's settings and an empty deck, and none of your files are changed.
 The app remembers the folder, so next time `uv run deskmate` is enough.
+
+## Claude Code or Codex
+
+The bottom of Today shows which tutor apps are installed and signed in.
+With one, the tutor runs on that.
+With both, you choose there, and you can switch at any time.
+A chat carries on in the other app with everything said so far, and the review answer check moves with it.
+
+The tutor works the same on both: the same teaching, the same study tools, and the same rule that it changes a file only after you approve.
+In your settings, `model` picks the Claude Code model and `codex_model` the Codex one; by default each app uses its own setting.
 
 ## Your study folder
 
@@ -65,8 +97,10 @@ The default waits are 1, 3, 7, 16 and 35 days, and a right answer in the last bo
 
 ## The tutor
 
-The tutor runs on the Claude Code installed on your computer, in your study folder, so a `CLAUDE.md` there adds its own teaching rules.
-It knows where you are in your plan, reads the files your settings point to, and searches the web.
+The tutor runs in your study folder, on the Claude Code or Codex installed on your computer.
+Claude Code takes your own teaching rules from a `CLAUDE.md` there, and Codex from an `AGENTS.md`, or the `CLAUDE.md` when there is none.
+Codex also follows your global `~/.codex/AGENTS.md`, as it does in every Codex session.
+The tutor knows where you are in your plan, reads the files your settings point to, and searches the web.
 It has no terminal, and it changes a file only after you see the exact change and press Save change.
 Read-only lanes, the app's own files and anything outside your study folder are never changed.
 
@@ -135,12 +169,14 @@ Numbers it quotes come with their page.
 
 The Papers page also searches arXiv, lists today's trending papers, and shows new papers on the interests in your settings.
 
-## Privacy and sign-in
+## Privacy and safety
 
 - The server only listens on your own computer, and other websites can't use it.
 - The app checks whether Claude Code and Codex are installed and signed in.
-  You sign in inside those apps, and this one never sees your password or tokens.
-- Tutor chats and answer checks use your Claude plan's usage limits, like any other Claude Code session.
+  You sign in inside those apps, and Deskmate never sees your password or tokens.
+- Tutor chats and answer checks use your Claude or ChatGPT plan's usage limits, like any other Claude Code or Codex session.
+- The tutor gets no terminal on either app.
+  On Codex it runs with a read-only sandbox, and without your own MCP servers, plugins or apps; it reads and changes files only through Deskmate, which asks you first.
 - Speech never leaves your computer.
 - Coding profiles are read from the sites' public pages, and only for the handles in your settings.
 
@@ -155,3 +191,7 @@ cd web && npm run lint && npm run build
 ```
 
 After an update, the page asks you to reload, or to restart `deskmate` if the server changed.
+
+## License
+
+[MIT](LICENSE)
