@@ -41,10 +41,16 @@ def tool_names(kind: str) -> list[str]:
     return [PREFIX + name for name in _NAMES[kind == "mock"]]
 
 
-def server(host: Callable[[], Host], kind: str) -> McpSdkServerConfig:
-    """The tools for one chat. ``host`` gives the reply that is running when a tool is called."""
+def specs(host: Callable[[], Host], kind: str) -> list[SdkMcpTool[Any]]:
+    """The tools for one kind of chat. ``host`` gives the reply that is running when a tool is
+    called."""
     tools = {spec.name: spec for spec in _tools(host)}
-    return create_sdk_mcp_server(SERVER, tools=[tools[name] for name in _NAMES[kind == "mock"]])
+    return [tools[name] for name in _NAMES[kind == "mock"]]
+
+
+def server(host: Callable[[], Host], kind: str) -> McpSdkServerConfig:
+    """The tools for one chat, as Claude Code takes them."""
+    return create_sdk_mcp_server(SERVER, tools=specs(host, kind))
 
 
 _NAMES = {
@@ -145,7 +151,16 @@ def _tools(host: Callable[[], Host]) -> list[SdkMcpTool[Any]]:
         "add_paper",
         "Save a paper to the learner's library from an arXiv or OpenReview link, or a PDF link, "
         "and get its text file and list of figures.",
-        {"source": str},
+        {
+            "type": "object",
+            "properties": {
+                "source": {
+                    "type": "string",
+                    "description": "An arXiv or OpenReview link, or a link to a PDF.",
+                }
+            },
+            "required": ["source"],
+        },
     )
     async def add_paper(args: dict[str, Any]) -> dict[str, Any]:
         current = host()

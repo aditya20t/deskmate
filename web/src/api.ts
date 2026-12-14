@@ -150,8 +150,16 @@ export interface Verdict {
   feedback: string;
 }
 
+export type TutorApp = "claude" | "codex";
+
+/** The tutor apps on this computer, and the one the tutor runs on. */
+export interface TutorApps {
+  accounts: Account[];
+  tutor: TutorApp;
+}
+
 export interface Account {
-  id: string;
+  id: TutorApp;
   name: string;
   state: "ready" | "signed_out" | "missing" | "unknown";
   command: string;
@@ -382,7 +390,9 @@ export const api = {
   startItem: (index: number) =>
     request<{ chat: string }>(`/api/today/plan/${String(index)}/start`, {}),
   review: () => request<ReviewData>("/api/review"),
-  accounts: () => request<Account[]>("/api/accounts"),
+  accounts: () => request<TutorApps>("/api/accounts"),
+  /** Run the tutor on this app from the next message on. */
+  chooseTutor: (app: TutorApp) => request<{ tutor: TutorApp }>("/api/tutor-app", { app }),
   rate: (card: ReviewCard, correct: boolean, answer: string) =>
     request(`/api/review/${encodeURIComponent(card.id)}`, {
       seen: card.schedule,

@@ -31,12 +31,15 @@ name = "Lessons"
 file = "lessons.md"
 lessons = true
 
-# The tutor works in your study folder; a CLAUDE.md there adds its own teaching rules.
+# The tutor runs on Claude Code or Codex, whichever you choose on Today, and works in your
+# study folder. Claude Code takes teaching rules from a CLAUDE.md there, and Codex from an
+# AGENTS.md, or the CLAUDE.md when there is none.
 # It reads your files, searches the web, adds review cards and sets up mock interviews.
 # It changes your files only after you approve each change.
 [tutor]
 # also_read = ["~/notes"]               # files or folders outside this one it may read
-# model = "opus"                        # default: your Claude Code setting
+# model = "opus"                        # for Claude Code; default: your Claude Code setting
+# codex_model = "gpt-6.2-sol"           # for Codex; default: your Codex setting
 # instructions = "Explain with code."   # your own rules, in plain words
 # Notes about you that the tutor reads at the start of every chat, so it teaches you rather than
 # anyone: your goals, background and level, how you like to learn, what's shaky. Keep them short.

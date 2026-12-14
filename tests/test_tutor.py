@@ -114,7 +114,7 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setattr(tutor_module, "ClaudeSDKClient", FakeClaude)
     monkeypatch.setattr(tutor_module.shutil, "which", lambda name: f"/bin/{name}")
     monkeypatch.setattr(tutor_module, "get_session_info", lambda *a, **k: object())
-    monkeypatch.setattr(tutor_module, "_signed_out", lambda: False)
+    monkeypatch.setattr(tutor_module, "_signed_out", lambda app: False)
     monkeypatch.setattr(tutor_module.claude_history, "sync", lambda *a: None)
     monkeypatch.setattr(tutor_tools, "create_sdk_mcp_server", fake_server)
     return study
@@ -299,7 +299,7 @@ async def test_explains_failures(home, monkeypatch):
     assert chat.messages[-1]["state"] == "failed"
     assert chat.messages[-1]["error"] == "Credit balance is too low"
 
-    monkeypatch.setattr(tutor_module, "_signed_out", lambda: True)
+    monkeypatch.setattr(tutor_module, "_signed_out", lambda app: True)
     FakeClaude.scripts = [[result(error="401")]]
     chat = await finish(tutor, tutor.send(chat.id, "again").id)
     assert "claude auth login" in chat.messages[-1]["error"]
@@ -310,7 +310,7 @@ async def test_explains_failures(home, monkeypatch):
             result(error="x"),
         ]
     ]
-    monkeypatch.setattr(tutor_module, "_signed_out", lambda: False)
+    monkeypatch.setattr(tutor_module, "_signed_out", lambda app: False)
     chat = await finish(tutor, tutor.send(chat.id, "last").id)
     assert "claude auth login" in chat.messages[-1]["error"]
     assert chat.messages[-1]["parts"] == []

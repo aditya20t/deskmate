@@ -10,6 +10,8 @@ import {
   type PlanItem,
   type Resource,
   type TodayData,
+  type TutorApp,
+  type TutorApps,
 } from "./api";
 import { chatTime, count, longDay, shortDay, weekdayName } from "./dates";
 import { useLive } from "./live";
@@ -768,18 +770,40 @@ function Meter({ done, total, label }: { done: number; total: number; label: str
   );
 }
 
+/** The tutor apps, and with both signed in, the choice of which one the tutor runs on. */
 function Accounts() {
-  const [accounts, setAccounts] = useState<Account[] | null>(null);
+  const [accounts, setAccounts] = useState<TutorApps | null>(null);
   const [error, setError] = useState("");
 
   const load = useCallback(async () => {
     try {
-      setAccounts(await api.accounts());
+      const found = await api.accounts();
+      // With only one app ready, the tutor runs on that one, whatever was chosen before.
+      const ready = found.accounts.filter((account) => account.state === "ready");
+      const only = ready.length === 1 ? ready[0] : undefined;
+      if (only && only.id !== found.tutor) {
+        found.tutor = (await api.chooseTutor(only.id)).tutor;
+      }
+      setAccounts(found);
       setError("");
     } catch (problem) {
       setError(errorText(problem));
     }
   }, []);
+
+  // The choice shows at once; if it can't be saved, it goes back and says why.
+  const choose = async (tutor: TutorApp) => {
+    if (!accounts) return;
+    const before = accounts;
+    setAccounts({ ...accounts, tutor });
+    try {
+      await api.chooseTutor(tutor);
+      setError("");
+    } catch (problem) {
+      setAccounts(before);
+      setError(errorText(problem));
+    }
+  };
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- state is set after the request
@@ -791,18 +815,36 @@ function Accounts() {
     void load();
   };
 
+  const ready = accounts?.accounts.filter((account) => account.state === "ready") ?? [];
+  const choosing = ready.length > 1;
+  const current = accounts?.accounts.find((account) => account.id === accounts.tutor);
+  let summary = "Checking which apps are signed in.";
+  if (accounts) {
+    const only = ready.length === 1 ? ready[0] : undefined;
+    if (choosing) summary = "Choose the app the tutor runs on. Sign-in stays inside each app.";
+    else if (only) summary = `The tutor runs on ${only.name}. Sign-in stays inside each app.`;
+    else summary = "Install and sign in to Claude Code or Codex to use the tutor.";
+  }
+
   return (
     <section className="accounts" aria-labelledby="accounts-heading">
       <div>
         <h2 id="accounts-heading">Tutor apps</h2>
-        <p>The tutor runs on Claude Code for now. Sign-in stays inside each app.</p>
+        <p>{summary}</p>
       </div>
       {error ? (
         <p className="inline-problem">{error}</p>
       ) : (
-        <ul aria-busy={!accounts}>
+        <ul aria-busy={!accounts} role={choosing ? "radiogroup" : undefined} aria-label="Tutor app">
           {accounts ? (
-            accounts.map((account) => <AccountRow key={account.id} account={account} />)
+            accounts.accounts.map((account) => (
+              <AccountRow
+                key={account.id}
+                account={account}
+                chosen={choosing && account.state === "ready" ? current?.id === account.id : null}
+                onChoose={() => void choose(account.id)}
+              />
+            ))
           ) : (
             <li className="checking">Checking</li>
           )}
@@ -815,10 +857,26 @@ function Accounts() {
   );
 }
 
-function AccountRow({ account }: { account: Account }) {
+/** An app and its sign-in. ``chosen`` is null when there is no choice to make. */
+function AccountRow({
+  account,
+  chosen,
+  onChoose,
+}: {
+  account: Account;
+  chosen: boolean | null;
+  onChoose: () => void;
+}) {
   return (
-    <li data-state={account.state}>
-      <strong>{account.name}</strong>
+    <li data-state={account.state} className={chosen === null ? undefined : "choosable"}>
+      {chosen === null ? (
+        <strong>{account.name}</strong>
+      ) : (
+        <label>
+          <input type="radio" name="tutor-app" checked={chosen} onChange={onChoose} />
+          <strong>{account.name}</strong>
+        </label>
+      )}
       {account.state === "ready" && <span>Signed in</span>}
       {account.state === "signed_out" && (
         <span>

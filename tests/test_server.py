@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from deskmate import (
     accounts,
+    apps,
     days,
     grading,
     paper_routes,
@@ -246,6 +247,34 @@ def test_missing_tool_gets_an_install_link(monkeypatch):
     account = accounts.check(accounts.TOOLS[0])
     assert account.state == "missing"
     assert account.url.startswith("https://")
+
+
+def test_the_learner_chooses_the_tutor_app(client, home, monkeypatch):
+    monkeypatch.setattr(accounts.shutil, "which", lambda name: f"/bin/{name}")
+    ready = subprocess.CompletedProcess([], 0, stdout='{"loggedIn": true}', stderr="")
+    monkeypatch.setattr(accounts.subprocess, "run", lambda *a, **k: ready)
+    data = client.get("/api/accounts").json()
+    assert [(a["id"], a["state"]) for a in data["accounts"]] == [
+        ("claude", "ready"),
+        ("codex", "ready"),
+    ]
+    assert data["tutor"] == "claude"
+    assert client.post("/api/tutor-app", json={"app": "codex"}).json() == {"tutor": "codex"}
+    assert client.get("/api/accounts").json()["tutor"] == "codex"
+    assert apps.chosen(load_config(home)) == "codex"
+    assert client.post("/api/tutor-app", json={"app": "gemini"}).status_code == 422
+
+
+def test_the_tutor_runs_on_whichever_app_is_installed_until_one_is_chosen(home, monkeypatch):
+    config = load_config(home)
+    monkeypatch.setattr(
+        apps.shutil, "which", lambda name: "/bin/codex" if name == "codex" else None
+    )
+    assert apps.chosen(config) == "codex"
+    monkeypatch.setattr(apps.shutil, "which", lambda name: f"/bin/{name}")
+    assert apps.chosen(config) == "claude"
+    (home / ".deskmate" / "tutor.json").write_text("not json")
+    assert apps.chosen(config) == "claude"
 
 
 def test_a_rating_keeps_the_typed_answer(client, home):
