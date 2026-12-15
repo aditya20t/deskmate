@@ -26,11 +26,20 @@ export function Reply({ reply, actions }: { reply: TutorReply; actions: PartActi
     reply.state === "running" &&
     !(last?.kind === "change" && last.state === "waiting") &&
     !(last?.kind === "text" && last.text);
+  const groups = stepRuns(reply.parts);
   return (
     <>
-      {reply.parts.map((part, index) => (
-        <Part key={index} part={part} actions={actions} />
-      ))}
+      {groups.map((group, index) =>
+        Array.isArray(group) ? (
+          <Steps
+            key={index}
+            steps={group}
+            live={reply.state === "running" && index === groups.length - 1}
+          />
+        ) : (
+          <Part key={index} part={group} actions={actions} />
+        ),
+      )}
       {thinking && <p className="step thinking">Thinking</p>}
       {reply.state === "stopped" && <p className="step">Stopped</p>}
       {reply.state === "failed" && (
@@ -40,6 +49,74 @@ export function Reply({ reply, actions }: { reply: TutorReply; actions: PartActi
       )}
     </>
   );
+}
+
+/** The parts in order, with each run of two or more steps in a row gathered into a list of their
+ * lines. */
+function stepRuns(parts: ReplyPart[]): (ReplyPart | string[])[] {
+  const groups: (ReplyPart | string[])[] = [];
+  parts.forEach((part, index) => {
+    const last = groups.at(-1);
+    if (part.kind !== "step") groups.push(part);
+    else if (Array.isArray(last)) last.push(part.text);
+    else if (parts[index + 1]?.kind === "step") groups.push([part.text]);
+    else groups.push(part);
+  });
+  return groups;
+}
+
+/** A run of steps as one line that opens to the full list. While the tutor is still working,
+ * the line is its latest step; after, a count of what it did, such as "Searched the web 8 times". */
+function Steps({ steps, live }: { steps: string[]; live: boolean }) {
+  return (
+    <details className="steps">
+      <summary>{live ? steps.at(-1) : stepsDone(steps)}</summary>
+      <ol>
+        {steps.map((step, index) => (
+          <li key={index}>{step}</li>
+        ))}
+      </ol>
+    </details>
+  );
+}
+
+type StepKind = [RegExp, (count: number, first: string) => string];
+
+// The steps the server writes (see Turn.step in tutor.py), each kind counted in a phrase.
+const STEP_KINDS: StepKind[] = [
+  [/^Searched the web for /, (n) => `searched the web${times(n)}`],
+  [/^Read /, (n, first) => (n === 1 ? lowerFirst(first) : `read ${n} files`)],
+  [/^Looked through /, (n) => `looked through your files${times(n)}`],
+  [/^Changed /, (n, first) => (n === 1 ? lowerFirst(first) : `changed ${n} files`)],
+  [/^Saving the paper/, () => "saved the paper"],
+  [
+    /^Skipped /,
+    (n) => (n === 1 ? "skipped a file that isn't shared" : `skipped ${n} files that aren't shared`),
+  ],
+];
+const OTHER: StepKind = [/^/, (n) => (n === 1 ? "one other step" : `${n} other steps`)];
+
+function stepsDone(steps: string[]): string {
+  const counts = new Map<StepKind, { count: number; first: string }>();
+  for (const step of steps) {
+    const kind = STEP_KINDS.find(([pattern]) => pattern.test(step)) ?? OTHER;
+    const seen = counts.get(kind);
+    if (seen) seen.count += 1;
+    else counts.set(kind, { count: 1, first: step });
+  }
+  if (counts.size === 1 && counts.has(OTHER)) return `${steps.length} steps`;
+  const phrases = [...counts].map(([[, phrase], { count, first }]) => phrase(count, first));
+  const last = phrases.pop() ?? "";
+  const line = phrases.length ? `${phrases.join(", ")} and ${last}` : last;
+  return line.charAt(0).toUpperCase() + line.slice(1);
+}
+
+function times(count: number): string {
+  return count === 1 ? "" : count === 2 ? " twice" : ` ${count} times`;
+}
+
+function lowerFirst(text: string): string {
+  return text.charAt(0).toLowerCase() + text.slice(1);
 }
 
 function Part({ part, actions }: { part: ReplyPart; actions: PartActions }) {

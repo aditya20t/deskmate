@@ -146,7 +146,11 @@ class Turn:
             self.show({"kind": "text", "text": text})
 
     def step(self, tool: str, values: dict[str, Any]) -> None:
-        """Show what the tutor looked at, in a word or two."""
+        """Show what the tutor looked at, in a word or two.
+
+        The page counts a run of these by their first words (see Parts.tsx), as in "Searched the
+        web 8 times", so a new kind of step needs a phrase there too.
+        """
         file = self.access.label(
             self.access.resolve(values.get("file_path") or values.get("path") or ".")
         )
