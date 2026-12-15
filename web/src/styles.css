@@ -31,6 +31,8 @@
   --font: "Inter Variable", "Helvetica Neue", "Segoe UI", Roboto, Arial, sans-serif;
   --serif: "Source Serif 4 Variable", Charter, Georgia, serif;
   --mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  /* The top bar stays pinned, so what sticks below it starts this far down. */
+  --bar: calc(4rem + 1px);
 }
 
 :root[data-theme="light"] {
@@ -58,6 +60,11 @@ dd,
 pre {
   margin: 0;
   padding: 0;
+}
+
+/* A link or the keyboard brings things into view below the pinned top bar, not under it. */
+html {
+  scroll-padding-top: calc(var(--bar) + 1rem);
 }
 
 body {
@@ -103,11 +110,13 @@ a:hover {
   text-decoration-color: currentcolor;
 }
 
+/* Code shows the characters you would type: no ligatures, so -> and == stay two characters. */
 code {
   padding: 0.1em 0.35em;
   border-radius: 4px;
   background: var(--track);
   font: 0.875em var(--mono);
+  font-variant-ligatures: none;
 }
 
 :focus-visible {
@@ -187,7 +196,11 @@ kbd {
 
 /* Frame */
 
+/* Pinned, so the pages are a click away however far a long reply is scrolled. */
 .topbar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
   border-bottom: 1px solid var(--line);
   background: var(--surface);
 }
@@ -195,7 +208,7 @@ kbd {
 .topbar-inner,
 main {
   width: 100%;
-  max-width: 60rem;
+  max-width: 72rem;
   margin: 0 auto;
   padding-inline: 1.5rem;
 }
@@ -1101,9 +1114,9 @@ a.solved {
 
 .tutor-page aside {
   position: sticky;
-  top: 1.5rem;
+  top: calc(var(--bar) + 1.5rem);
   align-self: start;
-  max-height: calc(100dvh - 3rem);
+  max-height: calc(100dvh - var(--bar) - 3rem);
   overflow-y: auto;
 }
 
@@ -1161,7 +1174,7 @@ a.solved {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  min-height: calc(100dvh - 4rem - 1px - 2.5rem);
+  min-height: calc(100dvh - var(--bar) - 2.5rem);
 }
 
 .welcome {
@@ -1249,6 +1262,32 @@ a.solved {
   overflow-wrap: anywhere;
 }
 
+/* A run of steps folds into one line, so a reply that searched the web eight times
+   doesn't open with eight lines before it says anything. */
+.steps summary {
+  width: fit-content;
+  color: var(--muted);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.steps summary:hover {
+  color: var(--ink);
+}
+
+.steps ol {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0.5rem 0 0 0.3125rem;
+  padding-left: 1rem;
+  border-left: 2px solid var(--line);
+  color: var(--muted);
+  font-size: 0.875rem;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
 .thinking {
   animation: breathe 1.4s ease-in-out infinite alternate;
 }
@@ -1288,6 +1327,7 @@ a.solved {
   padding-block: 0.5rem;
   border-top: 1px solid var(--line);
   font: 0.8125rem/1.6 var(--mono);
+  font-variant-ligatures: none;
 }
 
 .diff span {
@@ -2193,6 +2233,12 @@ fieldset legend {
 .mock-score {
   color: var(--ink);
   font-size: 1.125rem;
+}
+
+/* Conversations without the chat list beside them keep the same reading width. */
+.mock-room {
+  max-width: 52.5rem;
+  margin-inline: auto;
 }
 
 .back {
