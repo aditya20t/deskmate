@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import urllib.parse
 from collections.abc import Awaitable, Callable
 from datetime import date
@@ -20,6 +21,7 @@ from .tutor_prompt import MOCK_TYPES, PAPER_GUIDE
 SERVER = "study"
 PREFIX = f"mcp__{SERVER}__"
 MOCK_MINUTES = (15, 30, 45, 60)
+VERDICTS = ("strong", "shaky", "gap")  # how a topic of an interview went
 
 
 class Host(Protocol):
@@ -33,6 +35,10 @@ class Host(Protocol):
     def new_mock(self, kind: str, focus: str, minutes: int, brief: str) -> Chat: ...
 
     def finish_mock(self, result: dict[str, Any]) -> None: ...
+
+    def plan_interview(self, topics: list[str]) -> None: ...
+
+    def note_topic(self, topic: str, verdict: str, note: str) -> None: ...
 
     def today(self) -> date: ...
 
@@ -63,7 +69,7 @@ _NAMES = {
         "set_day_plan",
         "tick_task",
     ],
-    True: ["add_cards", "finish_mock"],
+    True: ["plan_interview", "note_topic", "add_cards", "finish_mock"],
 }
 
 _CARD = {
@@ -115,7 +121,8 @@ def _tools(host: Callable[[], Host]) -> list[SdkMcpTool[Any]]:
 
     @tool(
         "create_mock",
-        "Set up a mock interview for the learner to start when ready. Types: "
+        "Set up a practice interview with the AI interviewer, for the learner to start when "
+        "ready. Types: "
         + "; ".join(f"{key}: {name}" for key, (name, _) in MOCK_TYPES.items())
         + ".",
         {
@@ -237,6 +244,58 @@ def _tools(host: Callable[[], Host]) -> list[SdkMcpTool[Any]]:
         return _reply(f"Shown: page {page}.")
 
     @tool(
+        "plan_interview",
+        "Plan the interview before your first question: the topics you will cover, in order. "
+        "The candidate sees how many there are and which one you're on, never their names. Call "
+        "it again to change the topics still ahead; those already noted stay.",
+        {
+            "type": "object",
+            "properties": {
+                "topics": {
+                    "type": "array",
+                    "items": {"type": "string", "description": "A few words naming the topic."},
+                    "minItems": 1,
+                    "maxItems": 8,
+                }
+            },
+            "required": ["topics"],
+        },
+    )
+    async def plan_interview(args: dict[str, Any]) -> dict[str, Any]:
+        host().plan_interview([_text(topic) for topic in args["topics"] if _text(topic)])
+        return _reply("Planned. The candidate sees only how many topics there are.")
+
+    @tool(
+        "note_topic",
+        "When you leave a topic, note how it went, before the next topic's first question. The "
+        "candidate sees the notes only when the interview is over, in its report.",
+        {
+            "type": "object",
+            "properties": {
+                "topic": {"type": "string", "description": "The topic, as you planned it."},
+                "verdict": {
+                    "type": "string",
+                    "enum": list(VERDICTS),
+                    "description": "strong: at the bar, without help. shaky: partly right, "
+                    "vague, or it needed a hint. gap: they didn't know, or it was wrong.",
+                },
+                "note": {
+                    "type": "string",
+                    "description": "One sentence to the candidate, as you: what they showed and "
+                    "what was missing. Write math as $...$.",
+                },
+            },
+            "required": ["topic", "verdict", "note"],
+        },
+    )
+    async def note_topic(args: dict[str, Any]) -> dict[str, Any]:
+        verdict = str(args["verdict"]).strip().lower()
+        if verdict not in VERDICTS:
+            return _reply(f"The verdict must be one of: {', '.join(VERDICTS)}.", error=True)
+        host().note_topic(_text(args["topic"]), verdict, _text(args["note"]))
+        return _reply("Noted.")
+
+    @tool(
         "finish_mock",
         "End the mock interview with the scorecard. Write math as $...$ and code as `code`.",
         {
@@ -334,7 +393,8 @@ def _tools(host: Callable[[], Host]) -> list[SdkMcpTool[Any]]:
         return _reply("Done. Today shows it at once.")
 
     specs = (add_cards, create_mock, add_paper, show_figure, show_page, set_day_plan, tick_task)
-    return [_safe(spec) for spec in specs] + [_safe(finish_mock)]
+    interview = (plan_interview, note_topic, finish_mock)
+    return [_safe(spec) for spec in (*specs, *interview)]
 
 
 _FULL_PAGE = {"top": 0.0, "bottom": 1.0, "left": 0.0, "right": 1.0}
@@ -397,10 +457,21 @@ def _text(value: Any) -> str:
         try:
             decoded = json.loads(text)
         except json.JSONDecodeError:
-            return text
+            return _single(text)
         if isinstance(decoded, str):
             return decoded.strip()
-    return text
+    return _single(text)
+
+
+_MATH = re.compile(r"\$\$.+?\$\$|\$[^$\n]+\$", re.DOTALL)
+_DOUBLED = re.compile(r"\\\\(?=[A-Za-z])")
+
+
+def _single(text: str) -> str:
+    r"""Math with its backslashes doubled, as Claude sometimes writes it in one field of many
+    ($q \\cdot k$ for $q \cdot k$), set right. Math reads \\ as a new line, so the learner would
+    see "cdot" where a dot belongs; a new line right before a letter is never meant."""
+    return _MATH.sub(lambda math: _DOUBLED.sub(r"\\", math.group()), text)
 
 
 def _reply(text: str, error: bool = False) -> dict[str, Any]:

@@ -50,10 +50,12 @@ from .tutor_prompt import (
 )
 
 _HISTORY_LIMIT = 40_000
+_TRANSCRIPT_LIMIT = 20_000
 _BRIEF_LIMIT = 4_000
 _FOCUS_LIMIT = 200
 _FRAME_SECONDS = 0.05  # group quick updates, so a fast reply does not flood the page
 _IDLE_SECONDS = 15 * 60  # how long a chat's connection stays open after a reply
+START_MOCK = "I'm ready. Let's start."
 END_MOCK = "Please end the interview now and give me my scorecard."
 
 
@@ -110,6 +112,18 @@ class Turn:
     def finish_mock(self, result: dict[str, Any]) -> None:
         self.chat.meta |= {"state": "done", "finished": now(), **result}
         self.show({"kind": "scorecard", **result})
+
+    def plan_interview(self, topics: list[str]) -> None:
+        """Set the topics an interview will cover. Those already noted keep their place."""
+        noted = [note["topic"] for note in self.chat.meta.get("notes") or []]
+        self.chat.meta["plan"] = noted + [topic for topic in topics if topic not in noted]
+        self.changed()
+
+    def note_topic(self, topic: str, verdict: str, note: str) -> None:
+        """Note how a topic of an interview went; noting a topic again replaces its note."""
+        notes = [old for old in self.chat.meta.get("notes") or [] if old["topic"] != topic]
+        self.chat.meta["notes"] = [*notes, {"topic": topic, "verdict": verdict, "note": note}]
+        self.changed()
 
     def handle(self, message: Message) -> None:
         """Show one of Claude Code's messages."""
@@ -398,8 +412,32 @@ class Tutor:
                 "This chat is from Claude Code and stays as it was. Continue it in a new one."
             )
         if chat.kind == "mock" and chat.meta.get("state") == "done":
-            raise TutorError("This interview is over. Start a new mock to practise again.")
+            raise TutorError("This interview is over. Set up a new one to practise again.")
         return self._send(chat, text, voice, prompted)
+
+    def start_mock(self, chat_id: str, style: str) -> Chat:
+        """Start an interview that is ready, with the feedback style the learner chose: "real"
+        keeps it to the end, as in the real thing; "coach" gives a line after each question."""
+        chat = self.chat(chat_id)
+        if chat.kind != "mock" or chat.meta.get("state") != "ready":
+            raise TutorError("This interview has already started.")
+        chat.meta["style"] = style
+        return self._send(chat, START_MOCK, None, prompted=True)
+
+    def review_mock(self, chat_id: str) -> str:
+        """The tutor chat that goes over a finished interview: the one started for it before, so
+        coming back carries on, or else a new one that starts with the interview's results."""
+        mock = self.chat(chat_id)
+        if mock.kind != "mock" or mock.meta.get("state") != "done":
+            raise TutorError("This interview isn't over yet, so there's nothing to go over.")
+        for chat in self._store().list():
+            if chat.kind == "chat" and chat.meta.get("interview") == mock.id:
+                return chat.id
+        name = MOCK_TYPES.get(mock.meta.get("type", ""), MOCK_TYPES["concept"])[0]
+        topic = mock.meta.get("focus") or mock.title
+        opener = f"Let's go over my {name.lower()} on {topic}."
+        meta = {"interview": mock.id}
+        return self.start(opener, meta=meta, prompted=True, title=f"Going over: {topic}").id
 
     def wrap_up(self, chat_id: str) -> Chat:
         """Ask the tutor to wrap the session up: review cards, a journal entry, the next step."""
@@ -591,6 +629,10 @@ class Tutor:
             missed = _missed_cards(config, chat.meta["cards"])
             if missed:
                 blocks.append(f"<missed_cards>\n{missed}\n</missed_cards>")
+        if chat.meta.get("interview") and not chat.messages:
+            results = _interview_results(self._store().load(chat.meta["interview"]))
+            if results:
+                blocks.append(f"<interview_results>\n{results}\n</interview_results>")
         if chat.kind == "mock":
             blocks.append(_clock(chat))
         if voice:
@@ -768,6 +810,40 @@ def _missed_cards(config: Config, ids: list[str]) -> str:
             f"Their answer: {answer}"
         )
     return "\n\n".join(blocks)
+
+
+def _interview_results(mock: Chat | None) -> str:
+    """A finished interview for the tutor: the scorecard, how each topic went, and what was said,
+    so it can go over the gaps with the learner."""
+    if mock is None:
+        return ""  # deleted since
+    meta = mock.meta
+    name = MOCK_TYPES.get(meta.get("type", ""), MOCK_TYPES["concept"])[0]
+    lines = [
+        f"{name} on {meta.get('focus') or mock.title}, {str(meta.get('finished', ''))[:10]}, "
+        f"scored {meta.get('score', '?')}/10.",
+        f"Summary: {meta.get('summary', '')}",
+    ]
+    lines += [f"- {note['topic']}: {note['verdict']}. {note['note']}" for note in _notes(meta)]
+    lines += [f"Strength: {text}" for text in meta.get("strengths") or []]
+    lines += [f"Fix: {text}" for text in meta.get("fixes") or []]
+    if meta.get("better_answer"):
+        lines.append(f"A strong answer at the weakest moment: {meta['better_answer']}")
+    said = []
+    for message in mock.messages:
+        if message["role"] == "learner":
+            if not message.get("prompted"):
+                said.append(f"Candidate: {message['text']}")
+        else:
+            text = "\n".join(p["text"] for p in message["parts"] if p["kind"] == "text").strip()
+            if text:
+                said.append(f"Interviewer: {text}")
+    transcript = "\n\n".join(said)[-_TRANSCRIPT_LIMIT:]
+    return "\n".join(lines) + f"\n\nTranscript:\n{transcript}"
+
+
+def _notes(meta: dict[str, Any]) -> list[dict[str, str]]:
+    return [note for note in meta.get("notes") or [] if isinstance(note, dict)]
 
 
 def _paper_context(config: Config, chat: Chat) -> str:

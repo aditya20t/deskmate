@@ -18,7 +18,7 @@ type Kind = [key: string, say: (amount: number) => string];
 const KINDS: Kind[] = [
   ["reviews", (amount) => count(amount, "review")],
   ["tutor", (amount) => count(amount, "tutor message")],
-  ["mocks", (amount) => count(amount, "mock answer")],
+  ["mocks", (amount) => count(amount, "interview answer")],
   ["notes", (amount) => count(amount, "session note")],
 ];
 
@@ -89,7 +89,7 @@ export default function Progress() {
     <div className="progress">
       <div className="heading">
         <h1>Progress</h1>
-        <p>Everything you did, from your files, chats, mocks and coding profiles.</p>
+        <p>Everything you did, from your files, chats, interviews and coding profiles.</p>
       </div>
       <Tiles data={data} days={days} coding={coding ?? []} />
       <section aria-labelledby="activity-heading">
@@ -145,10 +145,10 @@ export default function Progress() {
         </section>
       </div>
       <section aria-labelledby="mocks-heading">
-        <h2 id="mocks-heading">Mock interviews</h2>
+        <h2 id="mocks-heading">Interviews</h2>
         {data.mocks.length === 0 ? (
           <p className="panel empty">
-            No mock interviews yet. <Link to="/mocks">Set one up</Link> when you're ready.
+            No interviews yet. <Link to="/interviews">Set one up</Link> when you're ready.
           </p>
         ) : (
           <div className="panel bars">
@@ -159,7 +159,7 @@ export default function Progress() {
                 value={mock.score ?? 0}
                 max={10}
                 note={mock.score === null ? "-" : `${mock.score}/10`}
-                href={`/mocks/${mock.id}`}
+                href={`/interviews/${mock.id}`}
               />
             ))}
           </div>
@@ -261,7 +261,7 @@ function Tiles({
       rated ? `${Math.round((right30 / rated) * 100)}% right` : "last 30 days",
     ],
     [
-      "Mocks",
+      "Interviews",
       String(data.mocks.length),
       lastMock?.score != null ? `last scored ${lastMock.score}/10` : "done so far",
     ],

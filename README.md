@@ -9,11 +9,11 @@ Your plan and cards stay plain Markdown, so you, Claude Code and Codex can all k
 Deskmate itself has no account, no server to host and no database: everything lives in one folder you choose.
 
 - **Today**: your plan for the day, made with the tutor to fit the time you have, due reviews, and the next item in each plan.
-- **Tutor**: chat to learn, get quizzed or plan. It adds review cards as you go, plans series of lessons, and sets up mock interviews.
+- **Tutor**: chat to learn, get quizzed or plan. It adds review cards as you go, plans series of lessons, and sets up practice interviews.
 - **Review**: spaced-repetition flashcards, answered by typing or speaking, with an optional check of your answer by the tutor.
-- **Mocks**: timed concept, coding, system design and research interviews, ending with a score and what to fix.
+- **AI interviewer**: timed concept, coding, system design and research interviews that follow up on your answers, ending with a score, how each topic went and what to fix.
 - **Papers**: paste an arXiv or OpenReview link, or a PDF, and the tutor walks you through it with the paper's real figures.
-- **Progress**: an activity calendar, your review deck, mock scores, plans, and your LeetCode, Codeforces and AtCoder profiles.
+- **Progress**: an activity calendar, your review deck, interview scores, plans, and your LeetCode, Codeforces and AtCoder profiles.
 
 | Tutor | Review |
 | --- | --- |
@@ -108,7 +108,7 @@ While you chat, it can act for you:
 
 - Add review cards for what you just learned.
   They show in the chat, where you can remove any, and their first review is the next day.
-- Set up a mock interview, which then waits on Today until you start it.
+- Set up a practice interview, which then waits on Today until you start it.
 - Plan a series of lessons on a topic and, once you approve, save it to your lessons file.
   Today shows the next lesson, and the tutor ticks each one off as you finish it.
 - Save a paper and show you its figures and tables, cropped from the real pages.
@@ -143,18 +143,25 @@ A session from an earlier day is saved under that day.
 Typing `/wrap` counts as a wrap-up too.
 
 From two days before each cycle in your settings ends, until six days after, Today offers a look-back with the tutor.
-It opens with the cycle in numbers: study days and the longest gap, day plans kept, reviews and mock scores.
+It opens with the cycle in numbers: study days and the longest gap, day plans kept, reviews and interview scores.
 Then it asks what helped and what got in the way, proposes the next cycle's pace from the days you actually studied, and saves it to your progress file and profile notes once you approve.
 
 A day counts as studied when you review, chat, write notes, log in your daily log or practise on your coding profiles.
 Planning the day, and the opening message the app writes when you press a button, don't count on their own.
 Plans are kept in `.deskmate/days/`, one file a day.
 
-## Mock interviews
+## AI interviewer
 
 Pick a kind, an optional focus and 15 to 60 minutes.
-The interviewer asks one question at a time with follow-ups, gives no hints, and keeps to the clock.
-At the end you get a score out of 10, what went well, what to fix, and review cards for the gaps.
+Before you start, choose how you get feedback: like the real thing, with all of it at the end, or coached, with a line on each answer.
+
+The interviewer plans its topics and keeps to the clock, and you see how far through them you are.
+It asks one question at a time and follows up the way a good interviewer does: deeper after a good answer, for the specifics after a vague one, and with a question that tests a wrong one.
+Say you don't know, and it asks an easier version to find what you do know, then moves on.
+Ask for a hint, and you get a small one, which counts in the result.
+
+At the end you get a score out of 10, how each topic went, what went well, what to fix, and review cards for the gaps.
+Go over it with the tutor, which takes your gaps one at a time, and when you plan a day, the tutor knows which topics were weak.
 
 Answer by voice or by typing.
 Speech is turned into text on your own computer with [whisper.cpp](https://github.com/ggml-org/whisper.cpp), and nothing is uploaded.

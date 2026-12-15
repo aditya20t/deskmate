@@ -18,7 +18,7 @@ from claude_agent_sdk import (
 )
 from fastapi.testclient import TestClient
 
-from deskmate import days, papers, reviews, tutor_tools, wrapup
+from deskmate import days, papers, reviews, tutor_routes, tutor_tools, wrapup
 from deskmate import tutor as tutor_module
 from deskmate.chats import Chat, ChatStore
 from deskmate.config import load_config
@@ -546,7 +546,8 @@ async def test_a_mock_interview_runs_on_a_clock_and_ends_with_a_scorecard(home):
     assert running.meta["started"]
     assert "<interview_clock>0 of 30 minutes used</interview_clock>" in FakeClaude.prompts[0]
     options = FakeClaude.options[0]
-    assert set(options.mcp_servers["study"]["tools"]) == {"add_cards", "finish_mock"}
+    tools = set(options.mcp_servers["study"]["tools"])
+    assert tools == {"plan_interview", "note_topic", "add_cards", "finish_mock"}
     assert "interview" in options.system_prompt.lower()
     voice = {"seconds": 75.0, "wpm": 140, "fillers": 3}
     done = await finish(tutor, tutor.send(mock.id, "My answer", voice).id)
@@ -559,6 +560,138 @@ async def test_a_mock_interview_runs_on_a_clock_and_ends_with_a_scorecard(home):
         tutor.send(mock.id, "one more")
     with pytest.raises(TutorError):
         tutor.create_mock("trivia", "", 30)
+
+
+TOPICS = ["Scaled attention", "Multi-head attention", "The KV cache"]
+
+
+async def test_the_interviewer_plans_the_topics_and_notes_how_each_went(home):
+    strong = {"topic": TOPICS[0], "verdict": "strong", "note": "You derived the variance."}
+    FakeClaude.scripts = [
+        [("tool", "plan_interview", {"topics": TOPICS}), *stream("Why scale it?"), result()],
+        [("tool", "note_topic", strong), *stream("Next: heads."), result()],
+        [
+            ("tool", "note_topic", strong | {"verdict": "shaky", "note": "It needed a hint."}),
+            ("tool", "note_topic", strong | {"verdict": "great"}),
+            ("tool", "plan_interview", {"topics": ["Positional encodings", TOPICS[0]]}),
+            result(),
+        ],
+    ]
+    tutor = make_tutor(home)
+    mock = tutor.create_mock("concept", "attention", 30)
+    await finish(tutor, tutor.start_mock(mock.id, "real").id)
+    assert tutor.chat(mock.id).meta["plan"] == TOPICS
+    await finish(tutor, tutor.send(mock.id, "Because the variance grows.").id)
+    assert tutor.chat(mock.id).meta["notes"] == [strong]
+    await finish(tutor, tutor.send(mock.id, "I don't know this one.").id)
+    meta = tutor.chat(mock.id).meta
+    assert meta["notes"] == [strong | {"verdict": "shaky", "note": "It needed a hint."}]
+    assert FakeClaude.results[-2]["is_error"]  # "great" is no verdict
+    assert meta["plan"] == [TOPICS[0], "Positional encodings"]  # what's noted keeps its place
+    assert tutor_routes._interview(meta) == {"progress": {"topics": 2, "done": 1}}
+
+
+async def test_the_interviewer_is_told_how_much_to_cover_and_how_to_give_feedback(home):
+    FakeClaude.scripts = [[result()], [result()]]
+    tutor = make_tutor(home)
+    real = tutor.create_mock("concept", "attention", 45)
+    coach = tutor.create_mock("coding", "graphs", 15)
+    await finish(tutor, tutor.start_mock(real.id, "real").id)
+    await finish(tutor, tutor.start_mock(coach.id, "coach").id)
+    first, second = (options.system_prompt for options in FakeClaude.options)
+    assert "what you will cover, in order: four or five topics." in first
+    assert "Feedback, like the real thing" in first
+    assert "Feedback, as a coach" not in first
+    assert "what you will cover, in order: one problem." in second
+    assert "Feedback, as a coach" in second
+    assert tutor.chat(coach.id).meta["style"] == "coach"
+    with pytest.raises(TutorError):
+        tutor.start_mock(coach.id, "coach")  # it has already started
+
+
+def _finished(home, notes: list[dict[str, str]]) -> Chat:
+    mock = make_tutor(home).create_mock("concept", "attention", 30)
+    mock.meta |= {
+        "state": "done",
+        "finished": "2026-12-09T10:00:00+05:30",
+        "score": 6,
+        "summary": "Borderline.",
+        "fixes": ["Size the KV cache."],
+        "plan": [note["topic"] for note in notes],
+        "notes": notes,
+    }
+    mock.messages = [
+        {"role": "learner", "text": "I'm ready. Let's start.", "prompted": True},
+        {"role": "tutor", "state": "done", "error": "", "parts": [{"kind": "text", "text": "Q1?"}]},
+        {"role": "learner", "text": "My answer."},
+    ]
+    ChatStore(home / ".deskmate" / "chats").save(mock)
+    return mock
+
+
+NOTES = [
+    {"topic": TOPICS[0], "verdict": "strong", "note": "You derived it."},
+    {"topic": TOPICS[1], "verdict": "shaky", "note": "You needed a hint."},
+    {"topic": TOPICS[2], "verdict": "gap", "note": "You couldn't size it."},
+]
+
+
+async def test_a_finished_interview_is_gone_over_with_the_tutor(home):
+    FakeClaude.scripts = [[result()]]
+    tutor = make_tutor(home)
+    with pytest.raises(TutorError):
+        tutor.review_mock(tutor.create_mock("concept", "", 15).id)  # not over yet
+    mock = _finished(home, NOTES)
+    chat_id = tutor.review_mock(mock.id)
+    chat = await finish(tutor, chat_id)
+    assert chat.title == "Going over: attention"
+    assert chat.messages[0]["text"] == "Let's go over my concept interview on attention."
+    assert chat.messages[0]["prompted"]
+    prompt = FakeClaude.prompts[0]
+    assert "<interview_results>\nConcept interview on attention, 2026-12-09, scored 6/10." in prompt
+    assert f"- {TOPICS[2]}: gap. You couldn't size it." in prompt
+    assert "Fix: Size the KV cache." in prompt
+    assert "Interviewer: Q1?\n\nCandidate: My answer." in prompt
+    assert "I'm ready" not in prompt.split("Transcript:")[1]  # the app's own words stay out
+    assert tutor.review_mock(mock.id) == chat_id  # coming back carries on
+
+
+async def test_the_snapshot_names_the_gaps_and_shaky_topics_of_recent_interviews(home):
+    FakeClaude.scripts = [[result()]]
+    tutor = make_tutor(home)
+    _finished(home, NOTES)
+    await finish(tutor, tutor.start("plan my day").id)
+    line = (
+        '- 2026-12-09, Concept interview on "attention": 6/10. To fix: Size the KV cache. '
+        f"Gaps: {TOPICS[2]}. Shaky: {TOPICS[1]}."
+    )
+    assert line in FakeClaude.prompts[0]
+
+
+def test_the_page_sees_progress_while_running_and_results_once_done(home):
+    client = TestClient(
+        create_app(home, today=lambda: TODAY),
+        base_url="http://127.0.0.1",
+        headers={"X-Deskmate": "1"},
+    )
+    with client:
+        mock = _finished(home, NOTES)
+        view = client.get(f"/api/chats/{mock.id}").json()
+        assert view["results"] == NOTES
+        assert view["progress"] == {"topics": 3, "done": 3}
+        assert "plan" not in view["meta"] and "notes" not in view["meta"]
+        store = ChatStore(home / ".deskmate" / "chats")
+        running = store.load(mock.id)
+        running.meta["state"] = "running"
+        store.save(running)
+        view = client.get(f"/api/chats/{mock.id}").json()
+        assert "results" not in view  # the topics stay hidden until it's over
+        ready = client.post("/api/mocks", json={"type": "concept", "minutes": 15}).json()
+        assert "progress" not in ready
+        bad = client.post(f"/api/mocks/{ready['id']}/start", json={"style": "gentle"})
+        assert bad.status_code == 422
+        assert client.post(f"/api/mocks/{ready['id']}/review").status_code == 409
+        assert client.post(f"/api/mocks/{mock.id}/review").status_code == 409  # running again
 
 
 async def test_imported_chats_stay_read_only_and_can_be_continued(home):
@@ -816,6 +949,11 @@ async def test_a_scorecard_carries_a_strong_answer(home):
     assert done.messages[-1]["parts"][-1]["better_answer"] == 'Scale by $\\sqrt{d_k}$, "always".'
     assert tutor_tools._text('"not JSON \\q"') == '"not JSON \\q"'
     assert tutor_tools._text('"quoted" and "more"') == '"quoted" and "more"'
+    # Math with every backslash doubled is set right: math would read \\ as a new line.
+    doubled = "So $q \\\\cdot k$ has spread $\\\\sqrt{d_k}$, about $\\\\pm 8$."
+    assert tutor_tools._text(doubled) == "So $q \\cdot k$ has spread $\\sqrt{d_k}$, about $\\pm 8$."
+    kept = "$$a \\\\ b$$ and `x\\\\y`"  # a real line break, and code
+    assert tutor_tools._text(kept) == kept
     schema = FakeClaude.options[0].mcp_servers["study"]["tools"]["finish_mock"].input_schema
     assert "better_answer" in schema["required"]
 

@@ -1,19 +1,18 @@
 import { useState } from "react";
 import {
-  api,
-  errorStatus,
-  errorText,
   figureUrl,
   type AddedCard,
   type MockPart,
   type ReplyPart,
+  type Scorecard,
+  type TopicResult,
   type TutorReply,
 } from "./api";
 import { longDay } from "./dates";
 import { Inline } from "./Markdown";
 import { mockName } from "./mockTypes";
 import { Rich } from "./Rich";
-import { Link, navigate } from "./router";
+import { Link } from "./router";
 
 export interface PartActions {
   answer: (change: string, allow: boolean) => Promise<void>;
@@ -172,27 +171,54 @@ function Part({ part, actions }: { part: ReplyPart; actions: PartActions }) {
     case "dayplan":
       return <DayPlanCard part={part} />;
     case "scorecard":
-      return (
-        <section className="scorecard" aria-label="Scorecard">
-          <p className="score">
-            <strong>{part.score}</strong>
-            <span>out of 10</span>
-          </p>
-          <Rich text={part.summary} />
-          <div className="score-lists">
-            <ScoreList title="What went well" items={part.strengths} />
-            <ScoreList title="Fix next" items={part.fixes} />
-          </div>
-          {part.better_answer && (
-            <div className="better-answer">
-              <h3>A strong answer</h3>
-              <Rich text={part.better_answer} />
-            </div>
-          )}
-        </section>
-      );
+      return <ScorecardView card={part} />;
   }
 }
+
+/** An interview's scorecard, with how each topic went when the interviewer kept notes. */
+export function ScorecardView({ card, results }: { card: Scorecard; results?: TopicResult[] }) {
+  return (
+    <section className="scorecard" aria-label="Scorecard">
+      <p className="score">
+        <strong>{card.score}</strong>
+        <span>out of 10</span>
+      </p>
+      <Rich text={card.summary} />
+      {results && results.length > 0 && (
+        <div className="topic-results">
+          <h3>Topic by topic</h3>
+          <ul>
+            {results.map((result) => (
+              <li key={result.topic} data-verdict={result.verdict}>
+                <span className="verdict">{VERDICTS[result.verdict]}</span>
+                <div>
+                  <p className="topic-name">{result.topic}</p>
+                  <Rich text={result.note} />
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <div className="score-lists">
+        <ScoreList title="What went well" items={card.strengths} />
+        <ScoreList title="Fix next" items={card.fixes} />
+      </div>
+      {card.better_answer && (
+        <div className="better-answer">
+          <h3>A strong answer</h3>
+          <Rich text={card.better_answer} />
+        </div>
+      )}
+    </section>
+  );
+}
+
+const VERDICTS: Record<TopicResult["verdict"], string> = {
+  strong: "Strong",
+  shaky: "Shaky",
+  gap: "Gap",
+};
 
 /** The plan the tutor saved, as it was saved; Today shows how it is going. */
 function DayPlanCard({ part }: { part: Extract<ReplyPart, { kind: "dayplan" }> }) {
@@ -345,57 +371,34 @@ function Change({ part, answer }: { part: ChangePart; answer: PartActions["answe
   );
 }
 
-/** A mock interview the tutor set up, as it is now: ready, in progress, scored or deleted. */
+/** An interview the tutor set up, as it is now: ready, in progress, scored or deleted. */
 function MockCard({ part }: { part: MockPart }) {
-  const [starting, setStarting] = useState(false);
-  const [error, setError] = useState("");
-  const room = `/mocks/${part.id}`;
+  const room = `/interviews/${part.id}`;
   const about = `${mockName(part.type)}, ${String(part.minutes ?? 30)} minutes`;
-
-  const start = async () => {
-    setStarting(true);
-    try {
-      await api.startMock(part.id);
-    } catch (problem) {
-      // 409: it has already started, maybe in another tab, so just go to it.
-      if (errorStatus(problem) !== 409) {
-        setError(errorText(problem));
-        setStarting(false);
-        return;
-      }
-    }
-    navigate(room);
-  };
 
   const [kind, note, action] = {
     ready: [
-      "Mock interview ready",
+      "Interview ready",
       `${about}. Start now, or later from Today.`,
-      <button
-        key="start"
-        type="button"
-        className="primary"
-        disabled={starting}
-        onClick={() => void start()}
-      >
-        Start interview
-      </button>,
+      <Link key="open" to={room} className="button primary">
+        Go to the interview
+      </Link>,
     ],
     running: [
-      "Mock interview in progress",
+      "Interview in progress",
       about,
       <Link key="open" to={room} className="button">
         Continue
       </Link>,
     ],
     done: [
-      "Mock interview done",
+      "Interview done",
       `${about}. Scored ${String(part.score ?? "-")}/10.`,
       <Link key="open" to={room} className="button">
-        See scorecard
+        See how it went
       </Link>,
     ],
-    deleted: ["Mock interview deleted", about, null],
+    deleted: ["Interview deleted", about, null],
   }[part.state ?? "ready"];
 
   return (
@@ -404,11 +407,6 @@ function MockCard({ part }: { part: MockPart }) {
         <p className="attachment-kind">{kind}</p>
         <p className="attachment-title">{part.focus || part.title}</p>
         <p className="attachment-note">{note}</p>
-        {error && (
-          <p className="inline-problem" role="alert">
-            {error}
-          </p>
-        )}
       </div>
       {action}
     </div>

@@ -9,6 +9,10 @@ interface ComposerProps {
   send: (text: string, voice?: Delivery) => Promise<void>;
   stop?: () => Promise<void>;
   placeholder?: string;
+  /** The message box's name, for screen readers. */
+  label?: string;
+  /** Show "Speak" beside the mic, where speaking is the usual way to answer. */
+  speakLabel?: boolean;
   /** Words that help speech recognition, such as the last question asked. */
   hint?: string;
   /** Buttons for the chat as a whole, kept in reach above the message box. */
@@ -67,7 +71,7 @@ export function Composer(props: ComposerProps) {
           ref={box}
           rows={1}
           value={text}
-          aria-label="Message"
+          aria-label={props.label ?? "Message"}
           placeholder={placeholder}
           onChange={(event) => {
             setText(event.target.value);
@@ -76,6 +80,7 @@ export function Composer(props: ComposerProps) {
         />
         <Mic
           hint={props.hint ?? ""}
+          label={props.speakLabel}
           disabled={running || disabled}
           onText={(transcript) => {
             setMicError("");

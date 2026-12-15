@@ -24,5 +24,5 @@ export const MOCK_TYPES: { type: MockType; name: string; about: string }[] = [
 ];
 
 export function mockName(type: MockType | undefined): string {
-  return MOCK_TYPES.find((mock) => mock.type === type)?.name ?? "Mock interview";
+  return MOCK_TYPES.find((mock) => mock.type === type)?.name ?? "Interview";
 }

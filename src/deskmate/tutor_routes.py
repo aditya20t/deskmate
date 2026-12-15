@@ -56,6 +56,10 @@ class NewMock(BaseModel):
     minutes: int
 
 
+class StartMock(BaseModel):
+    style: Literal["real", "coach"] = "real"
+
+
 def tutor_router(tutor: Tutor, streams: Streams) -> APIRouter:
     router = APIRouter(prefix="/api")
 
@@ -144,19 +148,20 @@ def tutor_router(tutor: Tutor, streams: Streams) -> APIRouter:
         return _view(tutor, _act(lambda: tutor.create_mock(mock.type, mock.focus, mock.minutes)))
 
     @router.post("/mocks/{chat_id}/start")
-    async def start_mock(chat_id: str) -> dict[str, Any]:
-        chat = _find(tutor, chat_id)
-        if chat.kind != "mock" or chat.meta.get("state") != "ready":
-            raise HTTPException(409, "This interview has already started.")
-        start = "I'm ready. Let's start."
-        return _view(tutor, _act(lambda: tutor.send(chat_id, start, prompted=True)))
+    async def start_mock(chat_id: str, start: StartMock | None = None) -> dict[str, Any]:
+        style = start.style if start else "real"
+        return _view(tutor, _act(lambda: tutor.start_mock(chat_id, style)))
+
+    @router.post("/mocks/{chat_id}/review")
+    async def review_mock(chat_id: str) -> dict[str, str]:
+        return {"chat": _act(lambda: tutor.review_mock(chat_id))}
 
     @router.post("/mocks/{chat_id}/end")
     async def end_mock(chat_id: str) -> dict[str, Any]:
         chat = _find(tutor, chat_id)
         if chat.kind != "mock" or chat.meta.get("state") != "running":
             raise HTTPException(409, "This interview isn't running.")
-        return _view(tutor, _act(lambda: tutor.send(chat_id, END_MOCK)))
+        return _view(tutor, _act(lambda: tutor.send(chat_id, END_MOCK, prompted=True)))
 
     return router
 
@@ -196,6 +201,20 @@ def _view(tutor: Tutor, chat: Chat) -> dict[str, Any]:
         view["source"] = (
             {"id": source.id, "title": source.title, "briefed": briefed} if source else None
         )
+        view |= _interview(chat.meta)
+    return view
+
+
+def _interview(meta: dict[str, Any]) -> dict[str, Any]:
+    """How far an interview is through its plan and, once it's over, how each topic went. The
+    topics themselves stay hidden until then, as a real interviewer's would."""
+    plan, notes = meta.get("plan") or [], meta.get("notes") or []
+    view: dict[str, Any] = {}
+    if plan:
+        # A topic can be noted under a name the plan doesn't have, so count both.
+        view["progress"] = {"topics": max(len(plan), len(notes)), "done": len(notes)}
+    if meta.get("state") == "done":
+        view["results"] = notes
     return view
 
 
@@ -226,7 +245,7 @@ def _public(meta: dict[str, Any]) -> dict[str, Any]:
 
 # What the page may see of a chat's meta: a mock's brief and scorecard stay out of it.
 _PUBLIC = (
-    *("type", "focus", "minutes", "state", "started", "finished", "score"),  # a mock's
+    *("type", "focus", "minutes", "style", "state", "started", "finished", "score"),  # a mock's
     *("paper", "title"),  # a paper chat's
     "checkIn",  # planning the day
     "lookBack",  # looking back at a cycle

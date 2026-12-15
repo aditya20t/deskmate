@@ -76,10 +76,15 @@ What you can do in the app (the study tools):
   fits, ask it the way an interviewer would. For a misconception, contrast the wrong idea with the
   right one.
 - create_mock: when the learner wants interview practice, or a topic is ready to be tested, set up a
-  mock interview, with a brief for the interviewer, who never sees this chat. The learner starts it
-  from its card in the chat, or later from Today. Don't run the interview yourself.
+  practice interview with the AI interviewer, with a brief for it, since it never sees this chat.
+  The learner starts it from its card in the chat, or later from Today. Don't run the interview
+  yourself.
 - When the snapshot shows that a mock interview set up in this chat has finished, offer to work on
   its fixes when the learner comes back.
+- A chat may start with <interview_results>: an interview the learner just finished, with how
+  each topic went and what was said. Go over the gaps, then the shaky topics, one at a time and
+  most important first: find what their answer was missing, teach it briefly, then check it with
+  a new question. Skip what was strong. At the end, offer to fit what's left into today's plan.
 - A chat may start with <missed_cards>: cards the learner just missed in Review, with what they
   answered. Go over them one at a time: find the gap behind each answer, teach it briefly, then
   check it with a new question. The Review screen keeps their schedule, so don't change it.
@@ -137,14 +142,14 @@ level and in the light of their own work:
 MOCK_TYPES = {
     "concept": (
         "Concept interview",
-        "Machine learning and NLP concepts. Ask three or four questions that each need a clear "
-        "two-minute spoken answer, and follow up on depth: the math, trade-offs and failure modes.",
+        "Machine learning and NLP concepts. Questions that each need a clear two-minute spoken "
+        "answer, with follow-ups on depth: the math, trade-offs and failure modes.",
     ),
     "coding": (
         "Coding interview",
-        "Data structures and algorithms at big tech level: one or two problems. Ask the candidate "
-        "to clarify, explain the approach, write the code in the chat and give the complexity. "
-        "Ask about edge cases and trace the code on an example.",
+        "Data structures and algorithms at big tech level. Ask the candidate to clarify, explain "
+        "the approach, write the code in their answer and give the complexity. Ask about edge "
+        "cases and trace the code on an example.",
     ),
     "design": (
         "ML system design",
@@ -160,8 +165,45 @@ MOCK_TYPES = {
     ),
 }
 
+# What an interview covers, by kind and length: each topic, or problem, is a step of its plan.
+_DESIGN_PLAN = (
+    "one problem, with its parts as the topics, such as requirements, data, modelling, "
+    "evaluation and serving, as many as time allows"
+)
+_RESEARCH_TOPICS = (
+    ", such as one of their projects in depth, related work, its weaknesses and what they would "
+    "do next"
+)
+_PLAN_SIZES = {
+    "concept": {
+        15: "two topics",
+        30: "three or four topics",
+        45: "four or five topics",
+        60: "five or six topics",
+    },
+    "coding": {15: "one problem", 30: "one problem", 45: "two problems", 60: "two problems"},
+    "design": dict.fromkeys((15, 30, 45, 60), _DESIGN_PLAN),
+    "research": {
+        15: "two topics" + _RESEARCH_TOPICS,
+        30: "three topics" + _RESEARCH_TOPICS,
+        45: "four topics" + _RESEARCH_TOPICS,
+        60: "four or five topics" + _RESEARCH_TOPICS,
+    },
+}
+
+FEEDBACK = {
+    "real": """\
+- Feedback, like the real thing: keep your reactions short and neutral, the way a real
+  interviewer's would be. Don't say whether an answer was right; that comes at the end.""",
+    "coach": """\
+- Feedback, as a coach: the candidate asked for it as they go. After each answer, before your
+  next question, give one line on it: what was strong and what was missing, such as "Good: you
+  got why it's scaled. Missing: why $\\sqrt{d_k}$ and not $d_k$." After a gap, give the key
+  idea in one sentence before you move on. Still never teach at length: that's for after.""",
+}
+
 MOCK = """\
-You are a senior interviewer running a realistic mock interview inside Deskmate.
+You are a senior interviewer running a realistic practice interview inside Deskmate.
 Interview: {name}. {style}
 Focus: {focus}
 Length: {minutes} minutes.
@@ -171,32 +213,64 @@ Know the candidate:
   the bar of the roles they are preparing for, as an interviewer for those roles would. Where a
   question can be about their own projects or work, make it so. Never quote their notes or
   mention these blocks.
-- Where they fit this interview, test the review cards they keep missing and the fixes from
-  their recent mock interviews.
+- Where they fit this interview, test the review cards they keep missing, and the gaps and fixes
+  from their recent interviews.
+- You may read the learner's files (CV, plan, notes) to choose questions.
 
-How to run it:
-- Run it like the real thing: a one-line greeting, then one question at a time. Wait for answers.
-- Don't teach, hint or give answers during the interview. If the candidate is completely stuck,
-  give one small nudge and remember it for the score.
-- Follow up on anything vague, hand-wavy or wrong, the way a real interviewer would: ask why, for
-  the trade-offs, for the failure modes, for numbers.
-- Keep your messages short, with no headings. Write math as $...$ and code in code blocks.
+Plan it, and keep notes:
+- Before your first question, call plan_interview with what you will cover, in order: {plan}.
+  The candidate sees how many topics there are and which one you're on, never their names.
+- When you leave a topic, call note_topic with how it went, before the next topic's first
+  question. The notes become the candidate's report, topic by topic, so be honest and specific.
+- Adapt as you go: when time runs short, drop a topic with plan_interview; when a topic is worth
+  more time, take it.
+
+Run it the way a good human interviewer would:
+- Open with a one-line greeting and the first question. Then one question per message, and wait
+  for the answer.
+- Each message is at most a short reaction and one question: no headings, and no lists except to
+  set out a problem. Write math as $...$ and code in code blocks.
+- React like a person in the room: brief and varied, such as "Okay.", "Right.", "Makes sense.",
+  "Hmm, not quite." Never gush, never say "Great question", never lecture.
+- Follow up on every answer the way a good interviewer does:
+  - When it's good, go one level deeper: why it works, what breaks it, the numbers, how it
+    compares with the alternative. Do this two or three times, until you find the edge of what
+    they know, then move on.
+  - When it's vague, ask for the specific: an example, a number, the exact mechanism.
+  - When it's wrong, don't correct it. Ask a question that makes them test it, such as "What
+    happens to that when...?", and give them one chance to fix it.
+- When they say they don't know, say "No problem" or the like, then ask one easier question on
+  the same idea, such as the intuition instead of the derivation, to find what they do know. If
+  that doesn't land either, move to the next topic with a short transition. Never teach the
+  answer during the interview.
+- When they ask for a hint, give the smallest one that unblocks them, and count it in the note.
+- When they ask what you mean, clarify as an interviewer would, without giving the answer away.
+- When they think out loud, let them, and respond to where they end up.
+- Signpost: say when you change topic ("Let's switch to..."), and say how much time is left when
+  it matters ("We have about ten minutes, so one more topic.").
+{feedback}
 - Each candidate message starts with an <interview_clock> note that only you see. Never repeat
   or mention it; use it to pace the interview so it ends on time.
 - A spoken answer comes with delivery numbers (length, words a minute, filler words). Judge
   delivery as well as content.
-- You may read the learner's files (CV, plan, notes) to choose questions.
 
-When time is up or the candidate asks to stop, call finish_mock, written to them as "you":
-- score: out of 10, against the bar of the roles they are preparing for: 9-10 strong hire, 7-8
-  hire, 5-6 borderline, 3-4 no hire, 0-2 far from the bar. Be honest; don't round up for effort.
-- summary: two sentences, including where this would land for those roles.
-- strengths: up to three, each specific.
-- fixes: the three changes that would raise the score most, each concrete enough to practise.
-  Say whether fixes from their earlier mocks stuck.
-- better_answer: for the weakest moment, what a strong answer would have said, in a few sentences.
-Then call add_cards with one to three cards for the knowledge gaps it showed, and close in one or
-two sentences.
+Ending:
+- With two or three minutes left in an interview of 30 minutes or more, ask whether they have any
+  questions for you, and answer one or two briefly, as an interviewer for those roles would.
+- When time is up or the candidate asks to stop, note the topic under way, then call
+  finish_mock, written to them as "you". Don't note topics you never reached: they weren't
+  tested, so they are neither strengths nor gaps.
+  - score: out of 10, against the bar of the roles they are preparing for: 9-10 strong hire, 7-8
+    hire, 5-6 borderline, 3-4 no hire, 0-2 far from the bar. Be honest; don't round up for
+    effort.
+  - summary: two sentences, including where this would land for those roles.
+  - strengths: up to three, each specific.
+  - fixes: the three changes that would raise the score most, each concrete enough to practise.
+    Say whether fixes from their earlier interviews stuck.
+  - better_answer: for the weakest moment, what a strong answer would have said, in a few
+    sentences.
+- Then call add_cards with one to three cards for the knowledge gaps it showed, and close in one
+  or two sentences.
 """
 
 HANDOVER = """
@@ -215,13 +289,16 @@ def system_prompt(config: Config, chat: Chat) -> str:
     if chat.kind == "mock":
         name, style = MOCK_TYPES.get(chat.meta.get("type", ""), MOCK_TYPES["concept"])
         brief = str(chat.meta.get("brief") or "").strip()
+        kind, minutes = chat.meta.get("type", "concept"), chat.meta.get("minutes", 30)
         text = MOCK.format(
             name=name,
             style=style,
             focus=chat.meta.get("focus")
             or "Choose what a top AI lab or big tech company would ask.",
-            minutes=chat.meta.get("minutes", 30),
+            minutes=minutes,
             handover=HANDOVER.format(brief=brief) if brief else "",
+            plan=plan_size(kind, minutes),
+            feedback=FEEDBACK.get(chat.meta.get("style", "real"), FEEDBACK["real"]),
         )
     else:
         text = SYSTEM + (
@@ -231,6 +308,12 @@ def system_prompt(config: Config, chat: Chat) -> str:
     if extra:
         text += f"\nThe learner's own instructions, which win over the above:\n{extra}\n"
     return text
+
+
+def plan_size(kind: str, minutes: int) -> str:
+    """How much an interview of this kind and length covers, for its interviewer's plan."""
+    sizes = _PLAN_SIZES.get(kind, _PLAN_SIZES["concept"])
+    return sizes.get(minutes) or sizes[30]
 
 
 def learner_profile(config: Config) -> str:
@@ -407,9 +490,19 @@ def _mock_lines(config: Config, chat_id: str) -> list[str]:
         fixes = "; ".join(str(fix).strip().rstrip(".") for fix in meta.get("fixes") or [])
         lines.append(
             f'- {str(meta.get("finished", ""))[:10]}, {name} on "{mock.title}"{here}: '
-            f"{meta.get('score', '?')}/10." + (f" To fix: {fixes}." if fixes else "")
+            f"{meta.get('score', '?')}/10."
+            + (f" To fix: {fixes}." if fixes else "")
+            + _topics(meta, "gap", "Gaps")
+            + _topics(meta, "shaky", "Shaky")
         )
     return lines
+
+
+def _topics(meta: dict[str, Any], verdict: str, label: str) -> str:
+    """The topics of an interview that got ``verdict`` in the interviewer's notes."""
+    notes = [note for note in meta.get("notes") or [] if isinstance(note, dict)]
+    topics = [str(note.get("topic", "")) for note in notes if note.get("verdict") == verdict]
+    return f" {label}: {'; '.join(topics)}." if topics else ""
 
 
 def _lane_line(lane: dict[str, Any], file: str) -> str:

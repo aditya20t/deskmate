@@ -104,11 +104,11 @@ export function Today() {
       />
       {data.mocks.length > 0 && (
         <section aria-labelledby="mocks-heading">
-          <h2 id="mocks-heading">Mock interviews</h2>
+          <h2 id="mocks-heading">Interviews</h2>
           <ul className="panel mock-list">
             {data.mocks.map((mock) => (
               <li key={mock.id}>
-                <Link to={`/mocks/${mock.id}`}>
+                <Link to={`/interviews/${mock.id}`}>
                   <span className="mock-title">
                     <span className="lane-name">{mockName(mock.type)}</span>
                     <span>{mock.title}</span>

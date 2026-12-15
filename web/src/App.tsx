@@ -1,7 +1,7 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { useStaleness } from "./live";
 import { Review } from "./Review";
-import { Link, usePath } from "./router";
+import { Link, redirect, usePath } from "./router";
 import { Today } from "./Today";
 import { ThemeToggle } from "./Theme";
 
@@ -11,19 +11,24 @@ const Mocks = lazy(() => import("./Mocks"));
 const Papers = lazy(() => import("./Papers"));
 const Progress = lazy(() => import("./Progress"));
 
-const PAGES = [
-  ["/", "Today"],
-  ["/review", "Review"],
-  ["/tutor", "Tutor"],
-  ["/mocks", "Mocks"],
-  ["/papers", "Papers"],
-  ["/progress", "Progress"],
-] as const;
+/** The pages in the top bar. A long name has a short one for narrow screens. */
+const PAGES: { to: string; name: string; short?: string }[] = [
+  { to: "/", name: "Today" },
+  { to: "/review", name: "Review" },
+  { to: "/tutor", name: "Tutor" },
+  { to: "/interviews", name: "Interviewer", short: "Interview" },
+  { to: "/papers", name: "Papers" },
+  { to: "/progress", name: "Progress" },
+];
 
 export function App() {
   const path = usePath();
   const [, section = "", id = ""] = path.split("/");
-  const current = `/${section}`;
+  const current = section === "mocks" ? "/interviews" : `/${section}`;
+  useEffect(() => {
+    // Interviews were "mocks" before, and their old links should still work.
+    if (section === "mocks") redirect(path.replace(/^\/mocks/, "/interviews"));
+  }, [section, path]);
   return (
     <>
       <header className="topbar">
@@ -33,9 +38,16 @@ export function App() {
             <span>Deskmate</span>
           </Link>
           <nav aria-label="Main">
-            {PAGES.map(([to, name]) => (
+            {PAGES.map(({ to, name, short }) => (
               <Link key={to} to={to} current={current === to}>
-                {name}
+                {short ? (
+                  <>
+                    <span className="wide-only">{name}</span>
+                    <span className="narrow-only">{short}</span>
+                  </>
+                ) : (
+                  name
+                )}
               </Link>
             ))}
           </nav>
@@ -48,10 +60,10 @@ export function App() {
           {current === "/" && <Today />}
           {current === "/review" && <Review />}
           {current === "/tutor" && <Tutor chatId={id} />}
-          {current === "/mocks" && <Mocks mockId={id} />}
+          {current === "/interviews" && <Mocks mockId={id} />}
           {current === "/papers" && <Papers />}
           {current === "/progress" && <Progress />}
-          {!PAGES.some(([to]) => to === current) && (
+          {!PAGES.some(({ to }) => to === current) && (
             <p className="panel empty">There's no page here.</p>
           )}
         </Suspense>
