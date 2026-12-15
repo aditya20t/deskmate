@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, errorText, type ChatSummary, type MockType } from "./api";
-import { Conversation } from "./Conversation";
+import { InterviewRoom } from "./Interview";
 import { chatTime } from "./dates";
 import { useLive } from "./live";
 import { MOCK_TYPES, mockName } from "./mockTypes";
@@ -10,15 +10,15 @@ const LENGTHS = [15, 30, 45, 60];
 
 export default function Mocks({ mockId }: { mockId: string }) {
   useEffect(() => {
-    document.title = "Mock interviews - Deskmate";
+    document.title = "AI interviewer - Deskmate";
   }, []);
   if (mockId) {
     return (
       <div className="mock-room">
-        <Link to="/mocks" className="back">
-          All mock interviews
+        <Link to="/interviews" className="back">
+          All interviews
         </Link>
-        <Conversation key={mockId} id={mockId} home="/mocks" />
+        <InterviewRoom key={mockId} id={mockId} />
       </div>
     );
   }
@@ -48,8 +48,11 @@ function MockList() {
   return (
     <div className="mocks">
       <div className="heading">
-        <h1>Mock interviews</h1>
-        <p>Practise out loud with a strict interviewer, then get a score and what to fix.</p>
+        <h1>AI interviewer</h1>
+        <p>
+          Practise out loud with an interviewer who follows up on your answers, then see how each
+          topic went and what to fix.
+        </p>
       </div>
       {error && <p className="inline-problem">{error}</p>}
       <NewMock />
@@ -81,7 +84,7 @@ function MockRow({ mock }: { mock: ChatSummary }) {
   const { state, minutes, score } = mock.meta;
   return (
     <li>
-      <Link to={`/mocks/${mock.id}`}>
+      <Link to={`/interviews/${mock.id}`}>
         <span className="mock-title">
           <span className="lane-name">{mockName(mock.meta.type)}</span>
           <span>{mock.title}</span>
@@ -113,7 +116,7 @@ function NewMock() {
     setSaving(true);
     try {
       const mock = await api.createMock(type, focus.trim(), minutes);
-      navigate(`/mocks/${mock.id}`);
+      navigate(`/interviews/${mock.id}`);
     } catch (problem) {
       setError(errorText(problem));
       setSaving(false);
@@ -129,7 +132,7 @@ function NewMock() {
         void create();
       }}
     >
-      <h2 id="new-mock-heading">Set up a mock</h2>
+      <h2 id="new-mock-heading">Set up an interview</h2>
       <fieldset className="mock-types">
         <legend>Kind</legend>
         {MOCK_TYPES.map((option) => (

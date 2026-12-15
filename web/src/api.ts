@@ -38,10 +38,22 @@ export interface Lane {
 
 export type MockType = "concept" | "coding" | "design" | "research";
 
+/** How an interviewer gives feedback: "real" keeps it for the end, as in the real thing, and
+ * "coach" gives a line on each answer. */
+export type FeedbackStyle = "real" | "coach";
+
+/** How one topic of a finished interview went, from the interviewer's notes. */
+export interface TopicResult {
+  topic: string;
+  verdict: "strong" | "shaky" | "gap";
+  note: string;
+}
+
 export interface MockMeta {
   type?: MockType;
   focus?: string;
   minutes?: number;
+  style?: FeedbackStyle;
   state?: "ready" | "running" | "done";
   started?: string;
   finished?: string;
@@ -240,7 +252,15 @@ export interface Delivery {
 }
 
 export type ChatMessage =
-  { role: "learner"; text: string; at?: string; voice?: Delivery } | TutorReply;
+  | {
+      role: "learner";
+      text: string;
+      at?: string;
+      voice?: Delivery;
+      /** The app wrote it, from a button, such as starting an interview. */
+      prompted?: boolean;
+    }
+  | TutorReply;
 
 export type ChatKind = "chat" | "mock" | "paper" | "imported";
 
@@ -257,6 +277,10 @@ export interface Chat extends ChatSummary {
   messages: ChatMessage[];
   /** For a mock interview, the chat that set it up, and whether it left the interviewer a brief. */
   source?: { id: string; title: string; briefed: boolean } | null;
+  /** For an interview with a plan: how many topics it has, and how many are done. */
+  progress?: { topics: number; done: number };
+  /** For a finished interview: how each topic went. */
+  results?: TopicResult[];
 }
 
 export interface Transcript extends Delivery {
@@ -437,7 +461,10 @@ export const api = {
   deleteChat: (chat: string) => request(`/api/chats/${chat}`, {}, "DELETE"),
   createMock: (type: MockType, focus: string, minutes: number) =>
     request<Chat>("/api/mocks", { type, focus, minutes }),
-  startMock: (chat: string) => request<Chat>(`/api/mocks/${chat}/start`, {}),
+  startMock: (chat: string, style: FeedbackStyle) =>
+    request<Chat>(`/api/mocks/${chat}/start`, { style }),
+  /** Go over a finished interview with the tutor: the chat to open for it. */
+  reviewMock: (chat: string) => request<{ chat: string }>(`/api/mocks/${chat}/review`, {}),
   endMock: (chat: string) => request<Chat>(`/api/mocks/${chat}/end`, {}),
   voiceStatus: () => request<{ downloaded: boolean }>("/api/voice"),
   transcribe: (wav: Blob, hint: string) =>

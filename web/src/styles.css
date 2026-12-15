@@ -196,6 +196,10 @@ kbd {
 
 /* Frame */
 
+.narrow-only {
+  display: none;
+}
+
 /* Pinned, so the pages are a click away however far a long reply is scrolled. */
 .topbar {
   position: sticky;
@@ -2036,31 +2040,6 @@ fieldset legend {
   flex-basis: 100%;
 }
 
-.composer-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-.briefing {
-  display: grid;
-  gap: 1rem;
-  margin-top: 1.5rem;
-  padding: 1.5rem;
-}
-
-.briefing ul {
-  display: grid;
-  gap: 0.375rem;
-  padding-left: 1.25rem;
-  color: var(--muted);
-  list-style: disc;
-}
-
-.briefing button {
-  justify-self: start;
-}
-
 .count {
   margin-left: 0.25rem;
   color: var(--muted);
@@ -2235,10 +2214,346 @@ fieldset legend {
   font-size: 1.125rem;
 }
 
-/* Conversations without the chat list beside them keep the same reading width. */
+/* Interview room */
+
+/* An interview keeps the tutor chat's reading width, and takes the whole page when the
+   transcript opens beside it. */
 .mock-room {
   max-width: 52.5rem;
   margin-inline: auto;
+}
+
+.mock-room:has(.interview[data-transcript]) {
+  max-width: none;
+}
+
+.interview-title {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+.interview-title h1 {
+  font-size: 1.375rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.lobby {
+  display: grid;
+  gap: 1.25rem;
+  padding: 2rem;
+}
+
+.lobby-about {
+  color: var(--muted);
+}
+
+.styles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.styles legend {
+  grid-column: 1 / -1;
+  margin-bottom: 0.5rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.expect {
+  display: grid;
+  gap: 0.375rem;
+  padding-left: 1.25rem;
+  color: var(--muted);
+  list-style: disc;
+}
+
+.lobby .toggle {
+  justify-self: start;
+}
+
+.lobby-actions,
+.report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.interview {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  min-height: calc(100dvh - var(--bar) - 5.5rem);
+}
+
+.interview-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.5rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.topics {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.topics ol {
+  display: flex;
+  gap: 0.375rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.topics li {
+  width: 0.625rem;
+  height: 0.625rem;
+  border: 1.5px solid var(--control);
+  border-radius: 50%;
+}
+
+.topics li[data-state="done"] {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.topics li[data-state="current"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.interview-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 2rem;
+  padding-block: 2.5rem 1.5rem;
+}
+
+.interview[data-transcript] .interview-body {
+  grid-template-columns: minmax(0, 1fr) minmax(16rem, 24rem);
+}
+
+.stage {
+  display: grid;
+  gap: 1.25rem;
+  align-content: start;
+  min-width: 0;
+}
+
+.stage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.stage-head > button {
+  margin-right: -1.125rem;
+}
+
+.interview[data-transcript] .stage-head > button {
+  margin-right: 0;
+}
+
+.interviewer {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  font-size: 0.875rem;
+}
+
+.interviewer .who {
+  font-weight: 650;
+}
+
+.interviewer .what {
+  color: var(--muted);
+}
+
+/* Three bars that move while the interviewer works on its reply, and rest while it waits. */
+.voice {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 1rem;
+}
+
+.voice i {
+  width: 3px;
+  height: 40%;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.voice i:nth-child(2) {
+  height: 75%;
+}
+
+.interviewer[data-status="busy"] .voice i {
+  animation: talk 0.9s ease-in-out infinite alternate;
+}
+
+.interviewer[data-status="busy"] .voice i:nth-child(2) {
+  animation-delay: -0.3s;
+}
+
+.interviewer[data-status="busy"] .voice i:nth-child(3) {
+  animation-delay: -0.6s;
+}
+
+@keyframes talk {
+  from {
+    height: 25%;
+  }
+
+  to {
+    height: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .interviewer[data-status="busy"] .voice i {
+    animation: none;
+  }
+}
+
+.said {
+  display: -webkit-box;
+  overflow: hidden;
+  padding-left: 0.875rem;
+  border-left: 2px solid var(--line);
+  color: var(--muted);
+  font-size: 0.9375rem;
+  white-space: pre-wrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.said span {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* The question is what the learner reads: the reading face, large. */
+.question .rich {
+  font-family: var(--serif);
+  font-size: 1.3125rem;
+  line-height: 1.55;
+}
+
+.question .rich :is(pre, code, table) {
+  font-size: 0.9375rem;
+}
+
+.question .rich pre code {
+  font-size: inherit;
+}
+
+.transcript {
+  position: sticky;
+  top: calc(var(--bar) + 1rem);
+  align-self: start;
+  max-height: calc(100dvh - var(--bar) - 12rem);
+  overflow-y: auto;
+  padding-left: 1.5rem;
+  border-left: 1px solid var(--line);
+}
+
+.transcript .messages,
+.transcript-fold .messages {
+  gap: 1rem;
+  padding-block: 0;
+  font-size: 0.9375rem;
+}
+
+.transcript .messages > .tutor .rich,
+.transcript-fold .messages > .tutor .rich {
+  font-size: 1rem;
+}
+
+.interview .composer textarea {
+  min-height: 5.5rem;
+}
+
+.report {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.report .scorecard {
+  padding: 1.75rem 2rem;
+  border-color: var(--line);
+  box-shadow: var(--shadow);
+}
+
+.topic-results h3 {
+  margin-bottom: 0.625rem;
+  font-size: 0.9375rem;
+}
+
+.topic-results ul {
+  display: grid;
+  border-top: 1px solid var(--line);
+}
+
+.topic-results li {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+  padding-block: 0.75rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.verdict {
+  justify-self: start;
+  margin-top: 0.125rem;
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  background: var(--track);
+  font-size: 0.75rem;
+  font-weight: 650;
+}
+
+[data-verdict="strong"] .verdict {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+[data-verdict="gap"] .verdict {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.topic-name {
+  font-weight: 600;
+}
+
+.topic-results .rich {
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+.transcript-fold summary {
+  width: fit-content;
+  color: var(--muted);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.transcript-fold[open] summary {
+  margin-bottom: 1rem;
 }
 
 .back {
@@ -2782,6 +3097,73 @@ fieldset legend {
   nav a {
     padding: 0 0.25rem;
     font-size: 0.8125rem;
+  }
+
+  .wide-only {
+    display: none;
+  }
+
+  .narrow-only {
+    display: inline;
+  }
+
+  /* The title, then the topics, then the clock with the way out beside it. */
+  .interview-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.75rem 1rem;
+  }
+
+  .interview-bar .interview-title,
+  .interview-bar .topics {
+    grid-column: 1 / -1;
+  }
+
+  /* The answer gets the whole width, with the mic and Send below it. */
+  .interview .composer-row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .interview .composer-row textarea {
+    grid-column: 1 / -1;
+  }
+
+  .interview .composer-row > :last-child {
+    grid-column: 3;
+  }
+
+  .interview-body {
+    padding-block: 1.5rem 1rem;
+  }
+
+  .interview[data-transcript] .interview-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .transcript {
+    position: static;
+    max-height: none;
+    padding: 1.5rem 0 0;
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+
+  .question .rich {
+    font-size: 1.1875rem;
+  }
+
+  .styles {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .lobby,
+  .report .scorecard {
+    padding: 1.25rem;
+  }
+
+  .topic-results li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.375rem;
   }
 
   .topbar-inner {

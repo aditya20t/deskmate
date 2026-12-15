@@ -23,6 +23,14 @@ export function navigate(to: string) {
   });
 }
 
+/** Go to ``to`` in place of this address, as for a page that moved. */
+export function redirect(to: string) {
+  window.history.replaceState(null, "", to);
+  listeners.forEach((listener) => {
+    listener();
+  });
+}
+
 interface LinkProps {
   to: string;
   className?: string;
