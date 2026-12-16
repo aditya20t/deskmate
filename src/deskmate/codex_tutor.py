@@ -317,15 +317,13 @@ class CodexConnection:
             if part is None:
                 part = self._texts[params.get("itemId", "")] = {"kind": "text", "text": ""}
                 turn.show(part)
-            part["text"] += params.get("delta", "")
-            turn.changed()
+            turn.write(part, params.get("delta", ""))
         elif method == "item/completed" and item.get("type") == "agentMessage":
             part = self._texts.pop(item["id"], None)
             if part is None:
                 turn.settle(item.get("text", ""))
             else:
-                part["text"] = item.get("text") or part["text"]
-                turn.changed()
+                turn.write(part, item.get("text") or part.get("raw", part["text"]), whole=True)
         elif method == "item/completed" and item.get("type") == "webSearch":
             query = item.get("query") or (item.get("action") or {}).get("query") or ""
             if query:

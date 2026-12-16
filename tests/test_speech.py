@@ -22,7 +22,18 @@ from deskmate import resident, speech
         ),
         (
             "What happens to $\\mathrm{softmax}(QK^\\top / \\sqrt{d_k})$ as $d_k$ grows?",
-            "What happens to softmax of QK transpose over the square root of d k as d k grows?",
+            "What happens to softmax of Q K transpose over the square root of d k as d k grows?",
+        ),
+        (
+            "Minimise $\\sum_{i=1}^{n} (y_i - \\hat{y}_i)^2$, with $-\\log \\frac{e^{z_y}}{\\sum_j "
+            "e^{z_j}}$ as the loss.",
+            "Minimise the sum from i equals 1 to n of y i minus y hat i squared, with minus log e "
+            "to the z y over the sum over j of e to the z j as the loss.",
+        ),
+        (
+            "Is $\\mathbb{E}[X] = \\nabla_\\theta f$ when $\\|w\\|$ is small?",
+            "Is the expected value of X equals the gradient with respect to theta of f when the "
+            "norm of w is small?",
         ),
         (
             "Given $$L = -\\sum_i y_i \\log p_i$$ what is $\\frac{\\partial L}{\\partial z}$?",

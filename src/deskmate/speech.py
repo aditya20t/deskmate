@@ -144,22 +144,34 @@ _TABLE = re.compile(r"^\s*\|.*\|\s*$", re.MULTILINE)
 _RULE = re.compile(r"^\s*([-*_])(\s*\1){2,}\s*$", re.MULTILINE)
 _ENDS = ".!?:;"
 
-# LaTeX, in the words someone would use saying it out loud. Applied in order.
-_MATH = [
+# LaTeX, in the words someone would use saying it out loud. First the structure, repeated until
+# nothing nested is left, so \frac{e^{z}}{\sum_j e^{z_j}} comes apart from the inside out; then
+# the symbols, in order.
+_STRUCTURE = [
     (r"\\(?:left|right|big|Big|bigg|Bigg)\b", ""),
+    (r"\\mathbb\{E\}", " the expected value of "),
     (r"\\(?:math\w+|boldsymbol|text\w*|operatorname)\{([^{}]*)\}", r"\1"),
     (r"\{,\}", ","),
+    (r"\\(hat|bar|tilde)\{([^{}]*)\}", r" \2 \1 "),
+    (r"\\(hat|bar|tilde)\s*(\w)", r" \2 \1 "),
+    (r"\\nabla_\{?(\\?\w+)\}?", r" the gradient with respect to \1 of "),
+    (r"\\nabla\b", " the gradient of "),
+    (r"\\sum_\{([^{}]*)\}\^\{?([^{}\s]+)\}?", r" the sum from \1 to \2 of "),
     (r"\\sum_\{?(\w+)\}?", r" the sum over \1 of "),
+    (r"\\\|([^|]+?)\\\|", r" the norm of \1 "),
     (r"\\sqrt\{([^{}]*)\}", r" the square root of \1 "),
     (r"\\frac\{([^{}]*)\}\{([^{}]*)\}", r" \1 over \2 "),
-    (r"\^\{?\\top\}?", " transpose "),
+    (r"\^\{?(?:\\top|T)\}?(?![A-Za-z0-9])", " transpose "),
     (r"\^\{?-1\}?", " inverse "),
     (r"\^\{?2\}?(?![0-9])", " squared "),
     (r"\^\{([^{}]*)\}", r" to the \1 "),
     (r"\^(\w)", r" to the \1 "),
     (r"_\{([^{}]*)\}", r" \1 "),
     (r"_(\w)", r" \1 "),
+]
+_SYMBOLS = [
     (r"\b([A-Za-z]+)\(", r"\1 of ("),
+    (r"\b([A-Z])([A-Z])\b", r"\1 \2"),  # QK, one letter at a time
     (r"\\(?:cdot|times)", " times "),
     (r"\\(?:approx|sim)\b", " about "),
     (r"\\(?:leq|le)\b|<=", " at most "),
@@ -167,6 +179,7 @@ _MATH = [
     (r"\\(?:neq|ne)\b|!=", " is not "),
     (r"\\(?:to|rightarrow|mapsto)\b", " to "),
     (r"\\in\b", " in "),
+    (r"\\\|", " and "),  # as in KL(P || Q)
     (r"\\sum\b", " the sum of "),
     (r"\\prod\b", " the product of "),
     (r"\\infty\b", " infinity "),
@@ -174,14 +187,15 @@ _MATH = [
     (r"\\([A-Za-z]+)", r" \1 "),  # Greek letters and anything else by name: \alpha, \theta
     (r"=", " equals "),
     (r"\+", " plus "),
-    (r"(?<=[\w)\s])-(?=[\w(\s])", " minus "),
+    (r"-", " minus "),
     (r"/", " over "),
     (r"<", " less than "),
     (r">", " greater than "),
     (r"\|", " "),
-    (r"[{}()\[\]^_~]", " "),
+    (r"[{}()\[\]^_~\\]", " "),
 ]
-_MATH_RULES = [(re.compile(pattern), words) for pattern, words in _MATH]
+_STRUCTURE_RULES = [(re.compile(pattern), words) for pattern, words in _STRUCTURE]
+_SYMBOL_RULES = [(re.compile(pattern), words) for pattern, words in _SYMBOLS]
 
 
 def speakable(markdown: str) -> str:
@@ -203,9 +217,14 @@ def speakable(markdown: str) -> str:
 
 def math_words(latex: str) -> str:
     text = latex
-    for _ in range(3):  # nested \sqrt and \frac come apart one level at a time
-        for pattern, words in _MATH_RULES:
+    for _ in range(8):  # nested \sqrt and \frac come apart one level at a time
+        before = text
+        for pattern, words in _STRUCTURE_RULES:
             text = pattern.sub(words, text)
+        if text == before:
+            break
+    for pattern, words in _SYMBOL_RULES:
+        text = pattern.sub(words, text)
     return " ".join(text.split())
 
 

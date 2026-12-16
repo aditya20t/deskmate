@@ -236,7 +236,14 @@ export interface Scorecard {
 }
 
 export type ReplyPart =
-  | { kind: "text" | "step"; text: string }
+  | {
+      kind: "text" | "step";
+      text: string;
+      /** In an interview the learner listens to: what the interviewer says, to read aloud. */
+      spoken?: string;
+      /** The whole of ``spoken`` has arrived. */
+      spokenDone?: boolean;
+    }
   | {
       kind: "change";
       id: string;
@@ -599,8 +606,9 @@ export const api = {
       title?: string;
     } = {},
   ) => request<Chat>("/api/chats", { text, ...from }),
-  send: (chat: string, text: string, voice?: Delivery, prompted = false) =>
-    request<Chat>(`/api/chats/${chat}/messages`, { text, voice, prompted }),
+  /** ``listening``: in an interview, the reply is read aloud, so it comes with what to say. */
+  send: (chat: string, text: string, voice?: Delivery, prompted = false, listening = false) =>
+    request<Chat>(`/api/chats/${chat}/messages`, { text, voice, prompted, listening }),
   /** The tutor saves the session: review cards, a journal entry and the next step. */
   wrapUp: (chat: string) => request<Chat>(`/api/chats/${chat}/wrap-up`, {}),
   /** Leave a session off Today's list of ones to wrap up. */
@@ -613,11 +621,12 @@ export const api = {
   deleteChat: (chat: string) => request(`/api/chats/${chat}`, {}, "DELETE"),
   createMock: (type: MockType, focus: string, minutes: number) =>
     request<Chat>("/api/mocks", { type, focus, minutes }),
-  startMock: (chat: string, style: FeedbackStyle) =>
-    request<Chat>(`/api/mocks/${chat}/start`, { style }),
+  startMock: (chat: string, style: FeedbackStyle, listening = false) =>
+    request<Chat>(`/api/mocks/${chat}/start`, { style, listening }),
   /** Go over a finished interview with the tutor: the chat to open for it. */
   reviewMock: (chat: string) => request<{ chat: string }>(`/api/mocks/${chat}/review`, {}),
-  endMock: (chat: string) => request<Chat>(`/api/mocks/${chat}/end`, {}),
+  endMock: (chat: string, listening = false) =>
+    request<Chat>(`/api/mocks/${chat}/end`, { listening }),
   voiceStatus: () => request<{ downloaded: boolean }>("/api/voice"),
   /** Begin a spoken answer to ``hint``, the question, written down while it is spoken. */
   startAnswer: (hint: string) =>
