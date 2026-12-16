@@ -7,6 +7,7 @@ import {
   type CodingProfile,
   type Platform,
   type ProgressData,
+  type Strength,
 } from "./api";
 import { chatTime, count, shortDay } from "./dates";
 import { useLive } from "./live";
@@ -14,6 +15,16 @@ import { mockName } from "./mockTypes";
 import { Problem } from "./Problem";
 import { Link } from "./router";
 import { Skills } from "./Skills";
+
+/** How long cards are likely remembered, by the FSRS memory model. */
+const STRENGTHS: Record<Strength, string> = {
+  new: "Not reviewed yet",
+  week: "Under a week",
+  month: "1 to 4 weeks",
+  longer: "A month or more",
+  waiting: "Waiting until studied",
+  retired: "Retired",
+};
 
 const PLATFORM_NAMES: Record<Platform, string> = {
   leetcode: "LeetCode",
@@ -128,17 +139,18 @@ export default function Progress() {
         <section aria-labelledby="deck-heading">
           <h2 id="deck-heading">Review deck</h2>
           <div className="panel bars">
-            {data.reviews.boxes.map((box) => (
+            {data.reviews.strength.map((row) => (
               <Bar
-                key={box.box}
-                label={box.box === "retired" ? "Retired" : `Box ${box.box}`}
-                value={box.count}
-                max={Math.max(1, ...data.reviews.boxes.map((other) => other.count))}
-                note={String(box.count)}
+                key={row.key}
+                label={STRENGTHS[row.key]}
+                value={row.count}
+                max={Math.max(1, ...data.reviews.strength.map((other) => other.count))}
+                note={String(row.count)}
               />
             ))}
             <p className="bars-note">
-              Cards move up a box each time you get them right, and retire after the last box.
+              Cards by how long you&rsquo;re likely to remember them. Each comes back just before
+              you would start to forget it.
             </p>
           </div>
         </section>
@@ -263,8 +275,7 @@ function Tiles({
   coding: CodingProfile[];
 }) {
   const active30 = days.slice(-30).filter((day) => dayTotal(day) > 0).length;
-  const { right30, missed30 } = data.reviews;
-  const rated = right30 + missed30;
+  const { right30, rated30: rated } = data.reviews;
   const lastMock = data.mocks[0];
   const leetcode = coding.find(
     (profile) => profile.platform === "leetcode" && profile.solved !== null,

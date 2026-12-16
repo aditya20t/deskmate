@@ -13,7 +13,8 @@ from .chats import Chat, ChatStore
 from .config import Config
 from .files import StudyFileError, read_text
 from .mock_types import MOCK_TYPES, mock_name
-from .views import lane_view, review_summary, solved_problems
+from .review_views import review_summary
+from .views import lane_view, solved_problems
 
 _RECENT_MOCKS = 3
 _MISSED_CARDS = 5
@@ -74,8 +75,12 @@ What you can do in the app (the study tools):
 - add_cards: when the learner learns something worth keeping, or misses something, add one to
   three review cards without asking, and mention it in one short line. One idea per card, asked so
   that answering takes recall and thought (why, how, when, compare), not recognition. Where it
-  fits, ask it the way an interviewer would. For a misconception, contrast the wrong idea with the
-  right one. Its topic is the skill it checks, named as on the skill map.
+  fits, ask it the way an interviewer would. Its topic is the skill it checks, named as on the
+  skill map.
+  - A card from a mistake starts from the learner's own wrong answer: ask it so the same confusion
+    comes up again, and in the answer say what is right and why their idea fails, in their terms.
+  - A card on something they haven't studied yet waits for the plan item or unit that teaches it:
+    give that item as after, so the card isn't drilled before it is taught.
 - note_skill: each time the learner answers a question that checks a skill (a closing question, a
   practice question, a problem they solve), note how it went, with one sentence to them. When you
   teach a skill without checking it, note it as studied. The notes build their skill map on
@@ -93,9 +98,11 @@ What you can do in the app (the study tools):
   each topic went and what was said. Go over the gaps, then the shaky topics, one at a time and
   most important first: find what their answer was missing, teach it briefly, then check it with
   a new question. Skip what was strong. At the end, offer to fit what's left into today's plan.
-- A chat may start with <missed_cards>: cards the learner just missed in Review, with what they
-  answered. Go over them one at a time: find the gap behind each answer, teach it briefly, then
-  check it with a new question. The Review screen keeps their schedule, so don't change it.
+- A chat may start with <missed_cards>: cards the learner just missed or got partly right in
+  Review, with what they answered. Go over them one at a time: find the gap behind each answer,
+  teach it briefly, then check it with a new question. The Review screen keeps their schedule, so
+  don't change it. If a card itself is unclear or asks two things, say so: they can edit or split
+  it from Review.
 - add_paper, show_figure, show_page: when the learner shares a paper link or PDF, save it with
   add_paper, then read its text file. Show real figures and tables from the paper with show_figure
   (or show_page for a page region) instead of describing them.
@@ -270,8 +277,9 @@ Ending:
     Say whether fixes from their earlier interviews stuck.
   - better_answer: for the weakest moment, what a strong answer would have said, in a few
     sentences.
-- Then call add_cards with one to three cards for the knowledge gaps it showed, and close in one
-  or two sentences.
+- Then call add_cards with one to three cards for the knowledge gaps it showed, each built on
+  what the candidate actually said: ask so the same mistake comes up again, and in the answer
+  say what is right and why their answer fell short. Close in one or two sentences.
 """
 
 HANDOVER = """
@@ -411,6 +419,11 @@ def study_snapshot(
         lines.append(f"Current phase: {phase.name}, ends {phase.end.isoformat()}.")
     reviews = review_summary(config, today)
     lines.append(f"Review cards due: {reviews['due']} of {reviews['total']}.")
+    if reviews["waiting"]:
+        lines.append(
+            f"Cards waiting for the plan item that teaches them: {reviews['waiting']}. Each comes "
+            "into Review once its item is done."
+        )
     lines.append(f"Review deck: {config.deck.path}")
     solved = solved_problems(config)
     for lane in config.lanes:
@@ -443,6 +456,10 @@ def _look_back_line(config: Config, today: date) -> list[str]:
     ]
 
 
+def _times(count: int) -> str:
+    return "once" if count == 1 else f"{count} times"
+
+
 def _missed_lines(config: Config, today: date) -> list[str]:
     """The cards the learner keeps missing, with their last answer, so the tutor can help."""
     since = date.fromordinal(today.toordinal() - _MISSED_DAYS)
@@ -458,11 +475,15 @@ def _missed_lines(config: Config, today: date) -> list[str]:
         card = deck.find(miss["card"])
         if card is None:
             continue  # taken out of the deck since
-        times = "once" if miss["times"] == 1 else f"{miss['times']} times"
+        how = ", ".join(
+            f"{words} {_times(miss[key])}"
+            for key, words in (("missed", "missed"), ("partly", "partly right"))
+            if miss[key]
+        )
         answer = _quote(miss["answer"]) if miss["answer"] else "nothing written"
         lines.append(
-            f"- {card.id} ({card.track}, {card.topic}), missed {times}: "
-            f"{_quote(card.question)} Last answer: {answer}"
+            f"- {card.id} ({card.track}, {card.topic}), {how}: {_quote(card.question)} "
+            f"Last answer: {answer}"
         )
         if len(lines) > _MISSED_CARDS:
             break

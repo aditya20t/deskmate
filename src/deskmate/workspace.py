@@ -85,8 +85,11 @@ Cards Buddy adds go here, and you can write your own. Each card looks like this:
 ### C0001 | topic | a few words
 Q: The question.
 A: The answer.
-Box: 1 | Due: 2026-01-31
+Due: 2026-01-31
 ```
+
+The last line says when the card comes back: on a day; "Due: after A3" once the plan item or unit
+A3 is done, for a card on something you haven't studied yet; or "Due: retired" for never.
 """
 
 

@@ -515,7 +515,7 @@ function ReviewPanel({
         <p>
           {reviewNote(reviews)}
           {newCards > 0 &&
-            ` Buddy added ${count(newCards, "new card")} today, first review tomorrow.`}
+            ` ${count(newCards, "new card")} from today ${newCards === 1 ? "comes" : "come"} up tomorrow.`}
         </p>
       </div>
       {reviews.due > 0 && !planned && (
@@ -534,12 +534,17 @@ function ReviewPanel({
   );
 }
 
-function reviewNote({ due, oldestDays, nextDue, total }: TodayData["reviews"]): string {
+function reviewNote({ due, oldestDays, nextDue, total, waiting }: TodayData["reviews"]): string {
   if (due > 0) {
     if (oldestDays === 0) return "All due today.";
     return `The oldest has been waiting ${count(oldestDays, "day")}.`;
   }
   if (nextDue) return `The next card is due on ${shortDay(nextDue)}.`;
+  if (waiting > 0) {
+    return waiting === 1
+      ? "1 card waits until you study what it covers."
+      : `${String(waiting)} cards wait until you study what they cover.`;
+  }
   return total > 0 ? "Every card is retired." : "Your deck has no cards yet.";
 }
 

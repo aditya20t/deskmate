@@ -93,6 +93,12 @@ _CARD = {
             "type": "string",
             "description": "The answer in one to three sentences. Write math as $...$.",
         },
+        "after": {
+            "type": "string",
+            "description": "Only for a card on something the learner hasn't studied yet: the plan "
+            "item or unit that teaches it, by its code (such as A3) or title. The card waits "
+            "until that is done.",
+        },
     },
     "required": ["track", "topic", "question", "answer"],
 }
@@ -109,7 +115,7 @@ def _tools(host: Callable[[], Host]) -> list[SdkMcpTool[Any]]:
     @tool(
         "add_cards",
         "Add review cards to the learner's deck. They show in the chat, where the learner can "
-        "remove any. First review is tomorrow.",
+        "remove any. First review is tomorrow, or once the plan item in after is done.",
         {
             "type": "object",
             "properties": {
@@ -518,6 +524,7 @@ def _safe(spec: SdkMcpTool[Any]) -> SdkMcpTool[Any]:
             StudyFileError,
             ConfigError,
             reviews.ReviewConflict,
+            reviews.CardError,
             papers.PaperError,
             days.PlanError,
             handles.HandleError,

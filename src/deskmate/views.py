@@ -5,53 +5,15 @@ from __future__ import annotations
 import glob
 import json
 import re
-from datetime import date
 from pathlib import Path
 from typing import Any
 
 from . import profiles
-from .cards import Card, next_schedule, parse_deck
 from .config import Config, LaneConfig
 from .files import StudyFileError, read_text
 from .plan import Group, Item, SectionNotFound, parse_plan, plain
 
 _LINK = re.compile(r"\]\((https?://[^\s)]+)\)")
-
-
-def review_summary(config: Config, day: date) -> dict[str, Any]:
-    try:
-        deck = parse_deck(read_text(config.deck.path))
-    except StudyFileError as exc:
-        return {"due": 0, "total": 0, "oldestDays": 0, "nextDue": None, "problems": [str(exc)]}
-    due = deck.due(day)
-    upcoming = deck.next_due(day)
-    return {
-        "due": len(due),
-        "total": len(deck.cards),
-        "oldestDays": (day - due[0].due).days if due and due[0].due else 0,
-        "nextDue": upcoming and upcoming.isoformat(),
-        "problems": deck.problems,
-    }
-
-
-def card_view(card: Card, config: Config, day: date) -> dict[str, Any]:
-    box = card.box or 1
-    return {
-        "id": card.id,
-        "track": card.track,
-        "topic": card.topic,
-        "question": card.question,
-        "answer": card.answer,
-        "schedule": card.schedule,
-        "ifMissed": _days_until(next_schedule(box, False, day, config.deck.intervals), day),
-        "ifRight": _days_until(next_schedule(box, True, day, config.deck.intervals), day),
-    }
-
-
-def _days_until(schedule: str, day: date) -> int | None:
-    """Days to the next review, or None when the card retires."""
-    _, separator, due = schedule.partition("Due: ")
-    return (date.fromisoformat(due) - day).days if separator else None
 
 
 def solved_problems(config: Config) -> frozenset[str]:

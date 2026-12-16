@@ -821,21 +821,24 @@ def _delivery(voice: dict[str, Any]) -> str:
 
 
 def _missed_cards(config: Config, ids: list[str]) -> str:
-    """The cards the learner just missed in Review, each with the answer they gave."""
+    """The cards the learner just missed or got partly right in Review, each with the answer they
+    gave."""
     try:
         deck = parse_deck(read_text(config.deck.path))
     except StudyFileError:
         return ""
-    answers = {miss["card"]: miss["answer"] for miss in reviews.misses(config)}
+    misses = {miss["card"]: miss for miss in reviews.misses(config)}
     blocks = []
     for card_id in ids:
         card = deck.find(card_id)
         if card is None:
             continue  # taken out of the deck since
-        answer = answers.get(card.id) or "(nothing written)"
+        miss = misses.get(card.id, {})
+        answer = miss.get("answer") or "(nothing written)"
+        how = " (partly right)" if miss.get("result") == "partly" else ""
         blocks.append(
             f"{card.id} | {card.track} | {card.topic}\nQ: {card.question}\nA: {card.answer}\n"
-            f"Their answer: {answer}"
+            f"Their answer{how}: {answer}"
         )
     return "\n\n".join(blocks)
 

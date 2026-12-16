@@ -10,7 +10,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
@@ -41,17 +41,10 @@ from .live import Streams
 from .paper_routes import paper_problem, paper_router
 from .plan import Group, Item, label, set_done
 from .progress import progress
+from .review_views import card_views, review_session, review_summary
 from .tutor import Tutor, TutorError
 from .tutor_routes import tutor_router
-from .views import (
-    card_view,
-    lane_view,
-    linked_platforms,
-    module,
-    plan_groups,
-    review_summary,
-    solved_problems,
-)
+from .views import lane_view, linked_platforms, module, plan_groups, solved_problems
 
 STATIC = Path(__file__).parent / "static"
 CLIENT_HEADER = "x-deskmate"
@@ -63,8 +56,28 @@ _MAX_PIECE = 1024 * 1024  # of a spoken answer: half a minute of audio
 
 class Rating(BaseModel):
     seen: str
-    correct: bool
+    grade: Literal["missed", "partly", "right"]
     answer: Annotated[str, StringConstraints(max_length=20_000)] = ""
+
+
+_Field = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20_000)]
+
+
+class Side(BaseModel):
+    question: _Field
+    answer: _Field
+
+
+class CardEdit(BaseModel):
+    version: str
+    topic: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    question: _Field
+    answer: _Field
+    split: Side | None = None  # a second question and answer, to make a new card
+
+
+class CardVersion(BaseModel):
+    version: str
 
 
 class Check(BaseModel):
@@ -201,15 +214,7 @@ def create_app(folder: Path, today: Callable[[], date] = date.today) -> FastAPI:
 
     @app.get("/api/review")
     def get_review() -> dict[str, Any]:
-        current, day = config(), today()
-        deck = parse_deck(read_text(current.deck.path))
-        due = deck.due(day)
-        upcoming = deck.next_due(day)
-        return {
-            "cards": [card_view(c, current, day) for c in due[: current.deck.session_limit]],
-            "due": len(due),
-            "nextDue": upcoming and upcoming.isoformat(),
-        }
+        return review_session(config(), today())
 
     @app.post("/api/review/undo")
     def undo_rating() -> dict[str, str]:
@@ -217,7 +222,27 @@ def create_app(folder: Path, today: Callable[[], date] = date.today) -> FastAPI:
 
     @app.post("/api/review/{card_id}")
     def rate_card(card_id: str, rating: Rating) -> dict[str, bool]:
-        reviews.rate(config(), card_id, rating.seen, rating.correct, today(), rating.answer.strip())
+        when = skills.moment(today())
+        reviews.rate(config(), card_id, rating.seen, rating.grade, when, rating.answer.strip())
+        return {"ok": True}
+
+    @app.put("/api/cards/{card_id}")
+    def edit_card(card_id: str, edit: CardEdit) -> dict[str, Any]:
+        split = (edit.split.question, edit.split.answer) if edit.split else None
+        current = config()
+        ids = reviews.edit(
+            current, card_id, edit.version, edit.topic, edit.question, edit.answer, split
+        )
+        return {"cards": card_views(current, ids, today())}
+
+    @app.post("/api/cards/{card_id}/retire")
+    def retire_card(card_id: str, body: CardVersion) -> dict[str, bool]:
+        reviews.retire(config(), card_id, body.version)
+        return {"ok": True}
+
+    @app.post("/api/cards/{card_id}/delete")
+    def delete_card(card_id: str, body: CardVersion) -> dict[str, bool]:
+        reviews.delete(config(), card_id, body.version)
         return {"ok": True}
 
     @app.post("/api/review/{card_id}/check")
@@ -502,9 +527,10 @@ def _mock(meta: dict[str, Any]) -> dict[str, Any]:
 
 
 def _new_cards(chats: list[Chat], day: date) -> int:
-    """Cards the tutor added today that the learner kept."""
+    """Cards Buddy or the interviewer added today that the learner kept, and that come up
+    tomorrow rather than waiting for their plan item."""
     return sum(
-        not card["removed"]
+        not card["removed"] and not card.get("after")
         for chat in chats
         for message in chat.messages
         for part in message.get("parts", [])
