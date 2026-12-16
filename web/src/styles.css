@@ -31,6 +31,16 @@
   --font: "Inter Variable", "Helvetica Neue", "Segoe UI", Roboto, Arial, sans-serif;
   --serif: "Source Serif 4 Variable", Charter, Georgia, serif;
   --mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  /* How well a skill is known, from solid to a gap, then not yet tested. Neighbours stay apart
+     for every kind of colour blindness (OKLab difference of 12 or more), and every state also
+     has its name in words. */
+  --skill-solid: var(--accent);
+  --skill-fading: light-dark(#86c2a6, #3f8f6f);
+  --skill-shaky: light-dark(#d09a2c, #e2c25e);
+  --skill-gap: light-dark(#9b3f0e, #e0704f);
+  --skill-new: light-dark(#d6d1c6, #4a4740);
+  --shaky-ink: light-dark(#7a5508, #e2c25e);
+  --shaky-soft: light-dark(#f7ecd2, #352c17);
   /* The top bar stays pinned, so what sticks below it starts this far down. */
   --bar: calc(4rem + 1px);
 }
@@ -53,6 +63,8 @@ body,
 h1,
 h2,
 h3,
+h4,
+h5,
 p,
 ul,
 dl,
@@ -2799,6 +2811,622 @@ fieldset legend {
   gap: 0.25rem;
   color: var(--muted);
   font-size: 0.9375rem;
+}
+
+/* Skills */
+
+.skills {
+  display: grid;
+  gap: 1rem;
+}
+
+/* Each state's colour, for swatches, tiles and dots. */
+.skills [data-state="solid"] {
+  --state: var(--skill-solid);
+  --state-ink: var(--accent);
+}
+
+.skills [data-state="fading"] {
+  --state: var(--skill-fading);
+  --state-ink: var(--accent);
+}
+
+.skills [data-state="shaky"] {
+  --state: var(--skill-shaky);
+  --state-ink: var(--shaky-ink);
+}
+
+.skills [data-state="gap"] {
+  --state: var(--skill-gap);
+  --state-ink: var(--warn);
+}
+
+.skills [data-state="new"] {
+  --state: var(--skill-new);
+  --state-ink: var(--muted);
+}
+
+.skills [data-state="none"] {
+  --state: transparent;
+  --state-ink: var(--muted);
+}
+
+.next-up {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(14rem, 18rem);
+  gap: 1.5rem 2.5rem;
+  padding: 1.25rem 1.5rem 1.5rem;
+}
+
+.next-main {
+  display: grid;
+  align-content: start;
+  gap: 0.75rem;
+}
+
+.next-up h3 {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.next-title {
+  margin-top: -0.375rem;
+  font: 600 1.25rem/1.35 var(--serif);
+}
+
+.next-skills {
+  display: grid;
+  border-top: 1px solid var(--line);
+}
+
+.next-skills li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.125rem 0.625rem;
+  padding-block: 0.625rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.next-skills .skill-why {
+  flex-basis: 100%;
+}
+
+.next-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin-top: 0.25rem;
+}
+
+.next-action .note {
+  margin: 0;
+}
+
+.skill-week {
+  display: grid;
+  align-content: start;
+  gap: 0.75rem;
+  padding-left: 2.5rem;
+  border-left: 1px solid var(--line);
+}
+
+.skill-week ul {
+  display: grid;
+  gap: 0.875rem;
+}
+
+.skill-week li {
+  display: grid;
+  grid-template-columns: 0.875rem minmax(0, 1fr);
+  gap: 0.625rem;
+  font-weight: 600;
+}
+
+.change-names {
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+
+/* Up for stronger, down for fading, a dot for found weak. */
+.change-mark {
+  width: 0;
+  height: 0;
+  margin-top: 0.375rem;
+  border-inline: 0.4375rem solid transparent;
+}
+
+[data-change="stronger"] .change-mark {
+  border-bottom: 0.625rem solid var(--skill-solid);
+}
+
+[data-change="fading"] .change-mark {
+  border-top: 0.625rem solid var(--skill-fading);
+}
+
+[data-change="weak"] .change-mark {
+  width: 0.625rem;
+  height: 0.625rem;
+  border: 0;
+  border-radius: 50%;
+  background: var(--skill-gap);
+}
+
+.skill-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem 1.125rem;
+  margin-top: 0.5rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.skill-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.swatch {
+  width: 0.75rem;
+  height: 0.75rem;
+  border: 1px solid var(--state);
+  border-radius: 3px;
+  background: color-mix(in oklab, var(--state) 22%, var(--surface));
+  box-shadow: inset 0 2px 0 var(--state);
+}
+
+[data-state="none"] > .swatch {
+  border: 1px dashed var(--control);
+}
+
+.skill-map-area {
+  display: grid;
+  gap: 0.625rem;
+}
+
+.area-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+  margin-top: 0.5rem;
+}
+
+.area-head h3 {
+  font-size: 1rem;
+}
+
+.area-head p {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.skill-group {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.125rem 1rem;
+  margin-top: 0.25rem;
+}
+
+.group-head h4 {
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.group-head p {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Outside the plan, groups are subjects, written short: nlp, math. */
+[data-subjects] .group-head h4 {
+  font-size: 0.75rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* Groups not started, folded into one line with a square for each of their items. */
+.folded {
+  border: 1px dashed var(--control);
+  border-radius: 10px;
+}
+
+.folded > summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) 0.5rem;
+  gap: 1rem;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0.5rem 1rem;
+  cursor: pointer;
+  list-style: none;
+}
+
+.folded > summary::-webkit-details-marker {
+  display: none;
+}
+
+.folded > summary::after {
+  width: 0.4375rem;
+  height: 0.4375rem;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  content: "";
+  transform: translateX(-0.125rem) rotate(-45deg);
+  transition: transform 150ms ease-out;
+}
+
+.folded[open] > summary::after {
+  transform: translateY(-0.125rem) rotate(45deg);
+}
+
+.folded > summary:hover .folded-count {
+  color: var(--accent);
+}
+
+.folded[open] {
+  display: grid;
+  gap: 0.625rem;
+  padding-bottom: 0.75rem;
+}
+
+.folded[open] > .skill-group {
+  padding-inline: 0.75rem;
+}
+
+.folded-text {
+  display: grid;
+  min-width: 0;
+}
+
+.folded-count {
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.folded-names {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folded-squares {
+  display: flex;
+  flex-wrap: wrap;
+  justify-self: end;
+  gap: 3px;
+  max-width: 20rem;
+}
+
+.folded-squares i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--track);
+}
+
+.unit-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.5rem), 1fr));
+  gap: 0.5rem;
+}
+
+/* A tile: tinted by its state, with a bar of the state's colour along the top. */
+.unit {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  gap: 0.25rem;
+  min-height: 6.25rem;
+  padding: 0.75rem 0.75rem 0.625rem;
+  border: 1px solid color-mix(in oklab, var(--state) 45%, var(--line));
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--state) 12%, var(--surface));
+  box-shadow: inset 0 3px 0 var(--state);
+  color: var(--ink);
+  font-weight: 400;
+  text-align: left;
+  /* Not the centred, one-line layout every other button has. */
+  align-items: start;
+  justify-content: stretch;
+  justify-items: start;
+  grid-template-columns: minmax(0, 1fr);
+  white-space: normal;
+}
+
+.unit:hover {
+  border-color: var(--state-ink);
+  background: color-mix(in oklab, var(--state) 18%, var(--surface));
+}
+
+.unit[data-state="none"] {
+  border: 1px dashed var(--control);
+  background: transparent;
+  box-shadow: none;
+}
+
+.unit[data-state="none"] .unit-title {
+  color: var(--muted);
+}
+
+.unit[aria-expanded="true"] {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.unit-code {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.unit-done {
+  padding: 0 0.3125rem;
+  border-radius: 4px;
+  background: var(--track);
+  color: var(--muted);
+  font-size: 0.6875rem;
+}
+
+.unit-title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.3;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.unit-foot {
+  display: flex;
+  align-self: end;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.unit-state {
+  color: var(--state-ink);
+  font-size: 0.75rem;
+  font-weight: 650;
+}
+
+.unit-dots {
+  display: flex;
+  gap: 3px;
+}
+
+.unit-dots i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--state);
+}
+
+.unit-detail {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1.25rem 1.5rem;
+}
+
+.unit-detail-head {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.unit-detail-head :is(h4, h5) {
+  font: 600 1.125rem/1.35 var(--serif);
+}
+
+.unit-detail-head .unit-code {
+  margin-bottom: 0.125rem;
+}
+
+.unit-detail-head .note {
+  margin-top: 0.125rem;
+}
+
+.unit-detail-head > .quiet {
+  margin: -0.5rem -1.125rem 0 0;
+}
+
+.unit-skills {
+  border-top: 1px solid var(--line);
+}
+
+.unit-skills > li {
+  border-bottom: 1px solid var(--line);
+}
+
+.skill-name {
+  font-weight: 600;
+}
+
+.skill-why {
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+.state {
+  padding: 0.0625rem 0.5rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--state) 18%, var(--surface));
+  color: var(--state-ink);
+  font-size: 0.75rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.state[data-state="fading"] {
+  border-color: var(--skill-fading);
+  border-style: dashed;
+  background: transparent;
+}
+
+.state[data-state="new"] {
+  border-color: var(--line);
+  background: transparent;
+}
+
+.skill > summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto 3.25rem 0.5rem;
+  gap: 0.75rem;
+  align-items: center;
+  min-height: 2.75rem;
+  padding-block: 0.375rem;
+  cursor: pointer;
+  list-style: none;
+}
+
+.skill > summary::-webkit-details-marker {
+  display: none;
+}
+
+.skill > summary .skill-name {
+  font-weight: 500;
+}
+
+.skill > summary:hover .skill-name {
+  color: var(--accent);
+}
+
+/* A chevron that turns down when the skill is open. */
+.skill > summary::after {
+  width: 0.4375rem;
+  height: 0.4375rem;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  content: "";
+  transform: translateX(-0.125rem) rotate(-45deg);
+  transition: transform 150ms ease-out;
+}
+
+.skill[open] > summary::after {
+  transform: translateY(-0.125rem) rotate(45deg);
+}
+
+.skill-checks,
+.skill-last {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.skill-last {
+  text-align: right;
+}
+
+.evidence {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0.25rem 0 1rem;
+  list-style: none;
+}
+
+.evidence li {
+  display: grid;
+  grid-template-columns: 3.25rem minmax(0, 1fr);
+  gap: 0.75rem;
+  font-size: 0.9375rem;
+}
+
+.evidence-day {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6rem;
+}
+
+.evidence-verdict {
+  margin-left: 0.5rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+[data-verdict="gap"] > div > p > .evidence-verdict {
+  color: var(--warn);
+}
+
+[data-verdict="shaky"] > div > p > .evidence-verdict {
+  color: var(--shaky-ink);
+}
+
+[data-verdict="strong"] > div > p > .evidence-verdict {
+  color: var(--accent);
+}
+
+.evidence-note {
+  color: var(--muted);
+}
+
+.unit-action {
+  display: grid;
+  justify-items: start;
+  gap: 0.375rem;
+}
+
+@media (max-width: 44rem) {
+  .next-up {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .skill-week {
+    padding: 1.25rem 0 0;
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+
+  .skill > summary {
+    grid-template-columns: minmax(0, 1fr) auto 0.5rem;
+  }
+
+  .skill > summary .skill-checks,
+  .skill > summary .skill-last {
+    display: none;
+  }
+
+  .folded > summary {
+    grid-template-columns: minmax(0, 1fr) 0.5rem;
+  }
+
+  .folded-squares {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skill > summary::after,
+  .folded > summary::after {
+    transition: none;
+  }
 }
 
 .progress-columns {

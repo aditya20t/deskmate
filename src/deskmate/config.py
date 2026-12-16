@@ -111,6 +111,11 @@ class Config:
         return self.data / "reviews.jsonl"
 
     @property
+    def skill_log(self) -> Path:
+        """How the learner did on each skill Buddy checked in a chat, one note per line."""
+        return self.data / "skills.jsonl"
+
+    @property
     def cache(self) -> Path:
         return self.data / "cache"
 

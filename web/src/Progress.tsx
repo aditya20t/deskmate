@@ -13,6 +13,7 @@ import { useLive } from "./live";
 import { mockName } from "./mockTypes";
 import { Problem } from "./Problem";
 import { Link } from "./router";
+import { Skills } from "./Skills";
 
 const PLATFORM_NAMES: Record<Platform, string> = {
   leetcode: "LeetCode",
@@ -98,9 +99,13 @@ export default function Progress() {
     <div className="progress">
       <div className="heading">
         <h1>Progress</h1>
-        <p>Everything you did, from your files, chats, interviews and coding profiles.</p>
+        <p>
+          What you know, and everything you did, from your files, chats, interviews and coding
+          profiles.
+        </p>
       </div>
       <Tiles data={data} days={days} coding={coding ?? []} />
+      <Skills />
       <section aria-labelledby="activity-heading">
         <h2 id="activity-heading">Activity, last 26 weeks</h2>
         <div className="panel activity">
@@ -120,21 +125,6 @@ export default function Progress() {
         </div>
       </section>
       <div className="progress-columns">
-        <section aria-labelledby="plan-heading">
-          <h2 id="plan-heading">Plan</h2>
-          <div className="panel bars">
-            {data.lanes.length === 0 && <p className="empty">No plans in your settings yet.</p>}
-            {data.lanes.map((lane) => (
-              <Bar
-                key={lane.name}
-                label={lane.name}
-                value={lane.done}
-                max={lane.total}
-                note={`${lane.done} of ${lane.total}`}
-              />
-            ))}
-          </div>
-        </section>
         <section aria-labelledby="deck-heading">
           <h2 id="deck-heading">Review deck</h2>
           <div className="panel bars">
@@ -152,28 +142,28 @@ export default function Progress() {
             </p>
           </div>
         </section>
+        <section aria-labelledby="mocks-heading">
+          <h2 id="mocks-heading">Interviews</h2>
+          {data.mocks.length === 0 ? (
+            <p className="panel empty">
+              No interviews yet. <Link to="/interviews">Set one up</Link> when you're ready.
+            </p>
+          ) : (
+            <div className="panel bars">
+              {data.mocks.map((mock) => (
+                <Bar
+                  key={mock.id}
+                  label={`${mockName(mock.type)}, ${shortDay(mock.date)}`}
+                  value={mock.score ?? 0}
+                  max={10}
+                  note={mock.score === null ? "-" : `${mock.score}/10`}
+                  href={`/interviews/${mock.id}`}
+                />
+              ))}
+            </div>
+          )}
+        </section>
       </div>
-      <section aria-labelledby="mocks-heading">
-        <h2 id="mocks-heading">Interviews</h2>
-        {data.mocks.length === 0 ? (
-          <p className="panel empty">
-            No interviews yet. <Link to="/interviews">Set one up</Link> when you're ready.
-          </p>
-        ) : (
-          <div className="panel bars">
-            {data.mocks.map((mock) => (
-              <Bar
-                key={mock.id}
-                label={`${mockName(mock.type)}, ${shortDay(mock.date)}`}
-                value={mock.score ?? 0}
-                max={10}
-                note={mock.score === null ? "-" : `${mock.score}/10`}
-                href={`/interviews/${mock.id}`}
-              />
-            ))}
-          </div>
-        )}
-      </section>
       <section aria-labelledby="coding-heading">
         <div className="section-head">
           <h2 id="coding-heading">Coding profiles</h2>

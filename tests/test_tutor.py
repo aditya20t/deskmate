@@ -18,13 +18,14 @@ from claude_agent_sdk import (
 )
 from fastapi.testclient import TestClient
 
-from deskmate import days, papers, profiles, reviews, tutor_routes, tutor_tools, wrapup
+from deskmate import days, papers, profiles, reviews, skills, tutor_routes, tutor_tools, wrapup
 from deskmate import tutor as tutor_module
 from deskmate.chats import Chat, ChatStore
 from deskmate.config import ConfigError, load_config
 from deskmate.server import create_app
 from deskmate.tutor import ChatNotFound, Tutor, TutorError
-from deskmate.tutor_prompt import CHECK_IN_GUIDE, LOOK_BACK_GUIDE, study_snapshot
+from deskmate.tutor_prompt import CHECK_IN_GUIDE, LOOK_BACK_GUIDE, PRACTICE_GUIDE, study_snapshot
+from deskmate.views import plan_groups
 
 TODAY = date(2026, 12, 10)
 
@@ -1346,3 +1347,99 @@ def test_buddy_s_settings_are_read_from_buddy_or_from_the_older_tutor(home):
     settings.write_text(settings.read_text() + '\n[tutor]\nmodel = "sonnet"\n')
     with pytest.raises(ConfigError, match=r"both \[buddy\] and \[tutor\]"):
         load_config(home)
+
+
+async def test_buddy_notes_how_the_learner_did_on_their_skill_map(home):
+    config = load_config(home)
+    lane = config.lanes[0]
+    key = plan_groups(lane, lane.file.read_text())[0].items[0].key
+    FakeClaude.scripts = [
+        [
+            (
+                "tool",
+                "note_skill",
+                {"skill": " Attention  scaling", "verdict": "Shaky", "note": "x"},
+            ),
+            (
+                "tool",
+                "note_skill",
+                {"skill": "Heads", "verdict": "strong", "note": "y", "unit": "P9"},
+            ),
+            ("tool", "note_skill", {"skill": "SVD", "verdict": "studied", "note": "", "unit": ""}),
+            result(),
+        ]
+    ]
+    tutor = make_tutor(home)
+    chat = await finish(tutor, tutor.study("p", key, "P1-K1", "P1-K1 Attention"))
+    replies = [(reply["is_error"], reply["content"][0]["text"]) for reply in FakeClaude.results]
+    assert replies == [
+        (False, "Noted under P1-K1."),
+        (
+            True,
+            'No plan item is called "P9". Give an item\'s code or title from the plan, or leave '
+            "unit out.",
+        ),
+        (False, "Noted under P1-K1."),
+    ]
+    assert chat.messages[-1]["parts"] == [
+        {"kind": "step", "text": "Noted on your skill map: Attention scaling, shaky"},
+        {"kind": "step", "text": "Noted on your skill map: SVD, studied"},
+    ]
+    found = skills.skill_map(load_config(home), datetime.now().astimezone() + timedelta(minutes=1))
+    unit = found["areas"][0]["groups"][0]["units"][0]
+    assert (unit["code"], unit["state"], unit["skills"]) == (
+        "P1-K1",
+        "shaky",
+        ["attention-scaling", "svd"],
+    )
+    assert tutor_tools.PREFIX + "note_skill" not in tutor_tools.tool_names("mock")
+
+
+async def test_practice_opens_a_chat_that_checks_the_chosen_skills(home):
+    (home / "cards.md").write_text(DECK)
+    _log(home, ("C2", "missed", "12-09", "the queries"))
+    FakeClaude.scripts = [[result()]]
+    client = TestClient(
+        create_app(home, today=lambda: TODAY),
+        base_url="http://127.0.0.1",
+        headers={"X-Deskmate": "1"},
+    )
+    with client:
+        found = client.get("/api/skills").json()
+        assert found["next"] == {"skills": ["kv-cache"], "units": [], "minutes": 5}
+        chosen = {"skills": ["svd", "kv-cache", "gone"]}
+        chat = client.post("/api/skills/practise", json=chosen).json()["chat"]
+        with client.stream("GET", f"/api/chats/{chat}/live") as live:
+            list(live.iter_lines())
+        # the same choice later today comes back to the same chat
+        assert client.post("/api/skills/practise", json=chosen).json() == {"chat": chat}
+        gone = client.post("/api/skills/practise", json={"skills": ["gone"], "units": ["x"]})
+        assert gone.status_code == 409
+        assert (
+            gone.json()["detail"] == "Those skills aren't on your map any more. Refresh to see it."
+        )
+        too_many = {"skills": [f"s{n}" for n in range(21)]}
+        assert client.post("/api/skills/practise", json=too_many).status_code == 422
+    meta = saved(home, chat)
+    assert meta["title"] == "Practice: kv cache and svd"
+    assert meta["meta"]["practice"] == {
+        "skills": ["kv-cache", "svd"],
+        "units": [],
+        "day": "2026-12-10",
+    }
+    assert meta["messages"][0] | {"at": None} == {
+        "role": "learner",
+        "text": "Let's practise kv cache and svd.",
+        "at": None,
+        "prompted": True,
+    }
+    block = FakeClaude.prompts[0].split("<practice>\n")[1].split("\n</practice>")[0]
+    assert block == (
+        f"{PRACTICE_GUIDE}\n"
+        '- kv cache: a gap, from 1 check. Missed card C2 yesterday. You answered: "the queries"\n'
+        '  - 2026-12-09, Card C2: gap. You answered: "the queries"\n'
+        '  - Its card C2 asks: "What does the KV cache store?"\n'
+        "- svd: not checked yet, from 0 checks. Card C3 is in your deck, not reviewed yet.\n"
+        '  - Its card C3 asks: "What are the singular values of A?"'
+    )
+    assert "- Gaps: kv cache." in FakeClaude.prompts[0]  # the snapshot shows the map too

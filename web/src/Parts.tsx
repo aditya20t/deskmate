@@ -90,6 +90,10 @@ const STEP_KINDS: StepKind[] = [
   [/^Saving the paper/, () => "saved the paper"],
   [/^Updated your coding profiles/, () => "updated your coding profiles"],
   [
+    /^Noted on your skill map/,
+    (n) => (n === 1 ? "noted a skill on your skill map" : `noted ${n} skills on your skill map`),
+  ],
+  [
     /^Skipped /,
     (n) => (n === 1 ? "skipped a file that isn't shared" : `skipped ${n} files that aren't shared`),
   ],

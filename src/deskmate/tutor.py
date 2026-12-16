@@ -34,20 +34,32 @@ from claude_agent_sdk import (
     get_session_info,
 )
 
-from . import accounts, apps, claude_history, codex_tutor, lookback, reviews, tutor_tools, wrapup
+from . import (
+    accounts,
+    apps,
+    claude_history,
+    codex_tutor,
+    lookback,
+    reviews,
+    skills,
+    tutor_tools,
+    wrapup,
+)
 from .access import TOOLS, Access, describe_change
 from .cards import parse_deck
 from .chats import Chat, ChatStore, item_chat, now, title_for
 from .config import Config
 from .files import StudyFileError, read_text
+from .mock_types import MOCK_TYPES, mock_name
 from .tutor_prompt import (
     CHECK_IN_GUIDE,
     LOOK_BACK_GUIDE,
-    MOCK_TYPES,
+    PRACTICE_GUIDE,
     learner_profile,
     study_snapshot,
     system_prompt,
 )
+from .views import join_names
 
 _HISTORY_LIMIT = 40_000
 _TRANSCRIPT_LIMIT = 20_000
@@ -399,6 +411,18 @@ class Tutor:
                 return chat.id
         return self.start(opener, meta={"item": item}, prompted=True, title=label).id
 
+    def practise(self, picked: skills.Practice) -> str:
+        """The chat that practises these skills and plan items: the one started for them today,
+        so coming back carries on, or else a new one."""
+        practice = {"skills": picked.skills, "units": picked.units, "day": self.today().isoformat()}
+        for chat in self._store().list():
+            if chat.meta.get("practice") == practice:
+                return chat.id
+        names = join_names(picked.names)
+        opener = f"Let's practise {names}."
+        meta = {"practice": practice}
+        return self.start(opener, meta=meta, prompted=True, title=f"Practice: {names}").id
+
     def send(
         self,
         chat_id: str,
@@ -433,7 +457,7 @@ class Tutor:
         for chat in self._store().list():
             if chat.kind == "chat" and chat.meta.get("interview") == mock.id:
                 return chat.id
-        name = MOCK_TYPES.get(mock.meta.get("type", ""), MOCK_TYPES["concept"])[0]
+        name = mock_name(mock.meta.get("type", ""))
         topic = mock.meta.get("focus") or mock.title
         opener = f"Let's go over my {name.lower()} on {topic}."
         meta = {"interview": mock.id}
@@ -629,6 +653,10 @@ class Tutor:
             missed = _missed_cards(config, chat.meta["cards"])
             if missed:
                 blocks.append(f"<missed_cards>\n{missed}\n</missed_cards>")
+        if chat.meta.get("practice") and not chat.messages:
+            when = skills.moment(self.today())
+            brief = skills.practice_brief(config, when, chat.meta["practice"])
+            blocks.append(f"<practice>\n{PRACTICE_GUIDE}\n{brief}\n</practice>")
         if chat.meta.get("interview") and not chat.messages:
             results = _interview_results(self._store().load(chat.meta["interview"]))
             if results:
@@ -818,7 +846,7 @@ def _interview_results(mock: Chat | None) -> str:
     if mock is None:
         return ""  # deleted since
     meta = mock.meta
-    name = MOCK_TYPES.get(meta.get("type", ""), MOCK_TYPES["concept"])[0]
+    name = mock_name(meta.get("type", ""))
     lines = [
         f"{name} on {meta.get('focus') or mock.title}, {str(meta.get('finished', ''))[:10]}, "
         f"scored {meta.get('score', '?')}/10.",

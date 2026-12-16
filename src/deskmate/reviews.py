@@ -4,6 +4,7 @@ adding or removing the cards the tutor writes."""
 from __future__ import annotations
 
 import json
+import re
 import threading
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -22,6 +23,7 @@ from .config import Config
 from .files import StudyFileError, read_text, write_text
 
 _lock = threading.Lock()
+_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
 class ReviewConflict(Exception):
@@ -111,7 +113,7 @@ def misses(config: Config, since: date | None = None) -> list[dict[str, Any]]:
     """
     latest: dict[str, dict[str, str]] = {}
     missed: dict[str, int] = {}
-    for entry in _ratings(config):
+    for entry in ratings(config):
         latest[entry["card"]] = entry
         if entry["result"] == "missed":
             missed[entry["card"]] = missed.get(entry["card"], 0) + 1
@@ -133,13 +135,13 @@ def misses(config: Config, since: date | None = None) -> list[dict[str, Any]]:
     ]
 
 
-def _ratings(config: Config) -> list[dict[str, str]]:
+def ratings(config: Config) -> list[dict[str, str]]:
     """Every rating still in effect, oldest first: an undo takes back the one before it."""
     try:
         lines = config.review_log.read_text(encoding="utf-8").splitlines()
     except OSError:
         return []  # no reviews yet, or a log that can't be read: nothing to go on
-    ratings: list[dict[str, str]] = []
+    kept: list[dict[str, str]] = []
     for line in lines:
         try:
             entry = json.loads(line)
@@ -148,11 +150,11 @@ def _ratings(config: Config) -> list[dict[str, str]]:
         if not isinstance(entry, dict) or not isinstance(entry.get("card"), str):
             continue
         if entry.get("result") == "undo":
-            if ratings:
-                ratings.pop()
-        elif entry.get("result") in {"right", "missed"} and isinstance(entry.get("at"), str):
-            ratings.append(entry)
-    return ratings
+            if kept:
+                kept.pop()
+        elif entry.get("result") in {"right", "missed"} and _DAY.match(str(entry.get("at"))):
+            kept.append(entry)
+    return kept
 
 
 def _entry(card: Card, result: str, after: str) -> dict[str, str]:
@@ -160,6 +162,7 @@ def _entry(card: Card, result: str, after: str) -> dict[str, str]:
         "at": _now().isoformat(timespec="seconds"),
         "card": card.id,
         "track": card.track,
+        "topic": card.topic,
         "result": result,
         "before": card.schedule,
         "after": after,

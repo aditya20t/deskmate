@@ -9,7 +9,6 @@ everything missed, and each carried item remembers the day it was first planned.
 from __future__ import annotations
 
 import json
-import re
 from datetime import date, timedelta
 from typing import Any
 
@@ -17,7 +16,7 @@ from . import profiles
 from .chats import now
 from .config import Config, LaneConfig
 from .files import StudyFileError, read_text, write_text
-from .plan import Item, SectionNotFound
+from .plan import Item, SectionNotFound, label, plain
 from .progress import activity, ratings_kept
 from .views import item_done, plan_groups, solved_problems
 
@@ -27,7 +26,6 @@ MAX_MINUTES = 240
 _WEEK = 7
 _LOOK_BACK = 14  # days searched for the last study day and the last plan
 _TEXT = 160
-_MARKDOWN_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
 
 
 class PlanError(Exception):
@@ -363,18 +361,9 @@ def _names(item: Item, wanted: str) -> bool:
     wanted = wanted.casefold()
     return bool(wanted) and wanted in {
         item.code.casefold(),
-        _plain(item.title).casefold(),
+        plain(item.title).casefold(),
         label(item).casefold(),
     }
-
-
-def label(item: Item) -> str:
-    """An item's code and title, as plain text."""
-    return " ".join(part for part in (item.code, _plain(item.title)) if part)
-
-
-def _plain(text: str) -> str:
-    return _MARKDOWN_LINK.sub(r"\1", text).strip()
 
 
 def _previous_plan(config: Config, day: date) -> dict[str, Any] | None:

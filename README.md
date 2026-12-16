@@ -13,7 +13,7 @@ Deskmate itself has no account, no server to host and no database: everything li
 - **Review**: spaced-repetition flashcards, answered by typing or speaking, with an optional check of your answer by Buddy.
 - **AI interviewer**: timed concept, coding, system design and research interviews that follow up on your answers, ending with a score, how each topic went and what to fix.
 - **Papers**: paste an arXiv or OpenReview link, or a PDF, and Buddy walks you through it with the paper's real figures.
-- **Progress**: an activity calendar, your review deck, interview scores, plans, and your LeetCode, Codeforces and AtCoder profiles.
+- **Progress**: a map of your skills across your whole plan, with what to practise next, plus an activity calendar, your review deck, interview scores, and your LeetCode, Codeforces and AtCoder profiles.
 
 | Buddy | Review |
 | --- | --- |
@@ -65,7 +65,7 @@ Everything lives in the study folder:
 
 - Your own Markdown files: plans, notes, the review deck, a journal.
 - `.deskmate/config.toml`: the settings, with paths relative to the study folder.
-- `.deskmate/chats`, `.deskmate/reviews.jsonl`: chats and review history, readable only by you.
+- `.deskmate/chats`, `.deskmate/reviews.jsonl`, `.deskmate/skills.jsonl`: chats, review history and how Buddy's checks went, readable only by you.
 - `papers/`: papers you add, each with its PDF and text.
 
 In the settings:
@@ -171,6 +171,30 @@ Answer by voice or by typing.
 Speech is turned into text on your own computer with [whisper.cpp](https://github.com/ggml-org/whisper.cpp), and nothing is uploaded.
 The first time, it downloads the speech model, about 470 MB.
 You see your pace in words a minute and how many filler words you used, and so does the interviewer.
+
+## Skills
+
+Progress shows your plan as a map: every item of each lane as a tile, in the plan's order, coloured by how well you know it.
+A skill is one idea you can be checked on, such as "KV cache", and three things check it:
+
+- your review cards, whose topic is the skill they check;
+- the AI interviewer's notes on each topic;
+- Buddy, which notes how each of your answers went whenever it checks your understanding in a chat.
+
+Each skill is solid, fading, shaky, a gap, or not tested yet.
+Fading means you got it right, but long enough ago that you have likely started to forget it, by the [FSRS](https://github.com/open-spaced-repetition/py-fsrs) memory model.
+A tile shows its weakest skill, so a tile marked Done but Not tested is an item you finished and never checked.
+Open a tile to see its skills, how many checks each rests on, and the evidence behind it, with links to the chat or interview it came from.
+
+A skill named like a plan item belongs to that item.
+Any other skill belongs to the item it was checked for: in a chat started for the item, on a card added there, or in an interview set up from it.
+Skills that belong to no item show under Outside your plan, by subject.
+Groups of your plan you haven't started fold into one line.
+
+Next up picks your three weakest skills, or items you finished but never checked, and Practise them opens a chat where Buddy asks a fresh question on each, never a card's own wording.
+After each answer it notes how it went, teaches what was missing, and checks once more, so the map changes as you practise.
+This week shows which skills got solid, started fading or turned out weak.
+Buddy sees the map too, so it brings back weak skills and names skills the same way each time.
 
 ## Papers
 
