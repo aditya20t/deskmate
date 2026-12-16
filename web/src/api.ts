@@ -288,6 +288,28 @@ export interface Transcript extends Delivery {
   words: number;
 }
 
+/** A spoken answer so far, while it is spoken. */
+export interface Hearing {
+  /** What has been written down. */
+  text: string;
+  /** Whether any speech has been heard yet. */
+  heard: boolean;
+  /** Whether the learner is speaking right now. */
+  speaking: boolean;
+  /** Seconds of quiet since they last spoke. */
+  quiet: number;
+  /** What went wrong writing it down, if anything. */
+  problem: string;
+}
+
+/** The interviewer's voice: it can't run here, isn't downloaded, is on its way, or is ready. */
+export interface SpeechStatus {
+  state: "unavailable" | "missing" | "downloading" | "ready";
+  /** How much of the download is done, from 0 to 1. */
+  progress: number;
+  problem: string;
+}
+
 export interface Paper {
   slug: string;
   kind: string;
@@ -556,8 +578,26 @@ export const api = {
   reviewMock: (chat: string) => request<{ chat: string }>(`/api/mocks/${chat}/review`, {}),
   endMock: (chat: string) => request<Chat>(`/api/mocks/${chat}/end`, {}),
   voiceStatus: () => request<{ downloaded: boolean }>("/api/voice"),
-  transcribe: (wav: Blob, hint: string) =>
-    request<Transcript>(`/api/voice?${query({ hint: hint.slice(0, 300) })}`, wav),
+  /** Begin a spoken answer to ``hint``, the question, written down while it is spoken. */
+  startAnswer: (hint: string) =>
+    request<{ id: string }>(`/api/voice/live?${query({ hint: hint.slice(0, 300) })}`, {}),
+  /** The next piece of the answer, 16 kHz mono 16-bit samples, and what it says so far. */
+  addAudio: (id: string, pcm: ArrayBuffer) => request<Hearing>(`/api/voice/live/${id}`, pcm),
+  finishAnswer: (id: string) => request<Transcript>(`/api/voice/live/${id}/finish`, {}),
+  dropAnswer: (id: string) =>
+    request<{ ok: boolean }>(`/api/voice/live/${id}`, {}, "DELETE").catch(() => undefined),
+  speechStatus: () => request<SpeechStatus>("/api/speech"),
+  downloadSpeech: () => request<SpeechStatus>("/api/speech/download", {}),
+  /** The interviewer's words, spoken: WAV audio. */
+  speak: async (text: string): Promise<ArrayBuffer> => {
+    const response = await fetch("/api/speech", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Deskmate": "1" },
+      body: JSON.stringify({ text }),
+    });
+    if (!response.ok) throw new ApiError("The question couldn't be read aloud.", response.status);
+    return response.arrayBuffer();
+  },
   papers: () => request<Paper[]>("/api/papers"),
   addPaper: (source: string) => request<Paper>("/api/papers", { source }),
   /** Upload a PDF; source is the link it was saved from, so the paper keeps that link. */

@@ -1683,6 +1683,32 @@ fieldset legend {
   font-weight: 500;
 }
 
+/* Hands-free: the answer goes by itself after a pause, unless the learner waits. */
+.delivery.sending {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+/* A button that reads as a link, inside a sentence. */
+button.link {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+  cursor: pointer;
+}
+
+button.link:hover {
+  background: none;
+  color: var(--ink);
+}
+
 .delivery {
   color: var(--muted);
   font-size: 0.8125rem;
@@ -2281,8 +2307,38 @@ fieldset legend {
   list-style: disc;
 }
 
-.lobby .toggle {
+.voice-choices {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.voice-choices legend {
+  margin-bottom: 0.25rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.voice-choices .toggle {
+  align-items: start;
   justify-self: start;
+  padding-block: 0.375rem;
+  color: var(--ink);
+  font-size: 0.9375rem;
+}
+
+.voice-choices .toggle input {
+  margin-top: 0.1875rem;
+}
+
+.voice-choices .toggle span {
+  display: grid;
+  gap: 0.125rem;
+}
+
+.voice-choices small {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 400;
 }
 
 .lobby-actions,
@@ -2369,12 +2425,29 @@ fieldset legend {
   gap: 1rem;
 }
 
-.stage-head > button {
+.stage-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: end;
+  gap: 0 1rem;
+}
+
+.stage-tools > button {
   margin-right: -1.125rem;
 }
 
-.interview[data-transcript] .stage-head > button {
+.interview[data-transcript] .stage-tools > button {
   margin-right: 0;
+}
+
+.voice-switches {
+  display: flex;
+  gap: 1rem;
+}
+
+.voice-switches .toggle {
+  font-weight: 500;
 }
 
 .interviewer {

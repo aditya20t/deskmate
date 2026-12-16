@@ -21,6 +21,8 @@ dependencies = [
     "claude-agent-sdk>=0.2",
     "fastapi>=0.115",
     "fsrs>=6.3",
+    # The interviewer's voice. ONNX Runtime has no build for Intel Macs, which use the browser's.
+    "kokoro-onnx>=0.6.1; sys_platform != 'darwin' or platform_machine == 'arm64'",
     "pypdfium2>=5.15.2",
     "pywhispercpp>=1.5.1",
     "tomlkit>=0.13",

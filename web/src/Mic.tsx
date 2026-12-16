@@ -1,24 +1,48 @@
-import { useEffect, useRef, useState } from "react";
-import { api, errorText, type Transcript } from "./api";
-import { record, type Recording } from "./recorder";
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { api, errorText, type Hearing, type Transcript } from "./api";
+import { Microphone, type SpokenAnswer } from "./microphone";
+
+/** An interview's open microphone, for answering without touching anything. */
+export interface HandsFree {
+  microphone: Microphone;
+  /** Whether it's the learner's turn: the mic listens by itself then. */
+  turn: boolean;
+}
+
+/** What the message box can ask of the mic. */
+export interface MicHandle {
+  /** End the answer; ``auto`` when hands-free sends it after a pause. */
+  finish: (auto: boolean) => void;
+}
+
+const NOTHING_YET: Hearing = { text: "", heard: false, speaking: false, quiet: 0, problem: "" };
 
 interface MicProps {
+  ref?: Ref<MicHandle>;
   /** Words that help the speech model, such as the question being answered. */
   hint: string;
-  onText: (transcript: Transcript) => void;
+  /** The answer so far, while it is spoken; null once listening stops. */
+  onHearing: (hearing: Hearing | null) => void;
+  /** The whole answer once it's done; ``auto`` when hands-free sent it after a pause. */
+  onText: (transcript: Transcript, auto: boolean) => void;
   onError: (message: string) => void;
   disabled?: boolean;
   /** Show "Speak" next to the icon. */
   label?: boolean;
+  handsFree?: HandsFree | null;
 }
 
-/** Record a spoken answer and turn it into text on this computer. */
-export function Mic({ hint, onText, onError, disabled = false, label = false }: MicProps) {
-  const [state, setState] = useState<"idle" | "recording" | "working">("idle");
+/** Speak an answer and see it written down on this computer as you go. */
+export function Mic({ ref, ...props }: MicProps) {
+  const { hint, onHearing, onText, onError, disabled = false, label = false, handsFree } = props;
+  const [state, setState] = useState<"idle" | "listening" | "writing">("idle");
+  const [heard, setHeard] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [firstUse, setFirstUse] = useState(false);
-  const recording = useRef<Recording | null>(null);
+  const answer = useRef<SpokenAnswer | null>(null);
+  const own = useRef<Microphone | null>(null);
   const meter = useRef<HTMLSpanElement>(null);
+  const microphone = () => handsFree?.microphone ?? own.current;
 
   useEffect(() => {
     // Also loads the model in the background, so the first answer is quick.
@@ -28,62 +52,101 @@ export function Mic({ hint, onText, onError, disabled = false, label = false }: 
       },
       () => undefined,
     );
-    return () => recording.current?.cancel();
+    return () => {
+      answer.current?.cancel();
+      own.current?.close();
+    };
   }, []);
 
   useEffect(() => {
-    if (state !== "recording") return;
+    if (state !== "listening") return;
     const started = Date.now();
     let frame = 0;
     const tick = () => {
       setSeconds(Math.floor((Date.now() - started) / 1000));
-      const level = recording.current?.level() ?? 0;
-      meter.current?.style.setProperty("--level", String(level));
+      meter.current?.style.setProperty("--level", String(microphone()?.level() ?? 0));
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(frame);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the microphone is fixed while listening
   }, [state]);
 
   const start = async () => {
     try {
-      recording.current = await record();
+      if (!handsFree) own.current ??= await Microphone.open();
+      const mic = microphone();
+      if (!mic) return;
       setSeconds(0);
-      setState("recording");
+      setHeard(false);
+      onHearing(NOTHING_YET);
+      answer.current = mic.listen(hint, (update) => {
+        setHeard(update.heard);
+        if (update.problem) onError(update.problem);
+        else onHearing(update);
+      });
+      setState("listening");
     } catch (problem) {
       onError(errorText(problem));
     }
   };
 
-  const finish = async () => {
-    const current = recording.current;
-    recording.current = null;
+  const finish = async (auto: boolean) => {
+    const current = answer.current;
+    answer.current = null;
     if (!current) return;
-    setState("working");
+    setState("writing");
     try {
-      onText(await api.transcribe(await current.finish(), hint));
+      const transcript = await current.finish();
+      onHearing(null);
+      onText(transcript, auto);
       setFirstUse(false);
     } catch (problem) {
+      onHearing(null);
       onError(errorText(problem));
     } finally {
       setState("idle");
+      if (!handsFree) {
+        own.current?.close();
+        own.current = null;
+      }
     }
   };
 
-  if (state === "recording") {
+  useImperativeHandle(ref, () => ({ finish: (auto) => void finish(auto) }));
+
+  // Hands-free: listen whenever it's the learner's turn. When the interviewer speaks again, as
+  // when the question is repeated, step back unless the answer has begun, so its voice isn't
+  // taken for the learner's.
+  const turn = handsFree?.turn ?? false;
+  useEffect(() => {
+    if (turn && state === "idle" && !disabled) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- starting is the effect
+      void start();
+    } else if (handsFree && !turn && state === "listening" && !heard) {
+      answer.current?.cancel();
+      answer.current = null;
+      setState("idle");
+      onHearing(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- start reads the latest props
+  }, [turn, state, disabled]);
+
+  if (state === "listening") {
     return (
-      <button type="button" className="mic recording" onClick={() => void finish()}>
+      <button type="button" className="mic recording" onClick={() => void finish(false)}>
         <span className="mic-level" ref={meter} aria-hidden="true" />
-        Done <span className="mic-time">{clock(seconds)}</span>
+        {firstUse && !heard ? "Getting speech ready" : "Done"}{" "}
+        <span className="mic-time">{clock(seconds)}</span>
       </button>
     );
   }
-  if (state === "working") {
+  if (state === "writing") {
     return (
       <button type="button" className="mic" disabled>
-        {firstUse ? "Getting speech ready (first time only)" : "Writing it down"}
+        Writing it down
       </button>
     );
   }
@@ -93,7 +156,7 @@ export function Mic({ hint, onText, onError, disabled = false, label = false }: 
       className="mic"
       disabled={disabled}
       aria-label="Speak your answer"
-      title="Speak your answer. It's turned into text on this computer."
+      title="Speak your answer. It's written down on this computer as you speak."
       onClick={() => void start()}
     >
       <MicIcon />

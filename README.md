@@ -168,9 +168,17 @@ At the end you get a score out of 10, how each topic went, what went well, what 
 Go over it with Buddy, which takes your gaps one at a time, and when you plan a day, Buddy knows which topics were weak.
 
 Answer by voice or by typing.
-Speech is turned into text on your own computer with [whisper.cpp](https://github.com/ggml-org/whisper.cpp), and nothing is uploaded.
-The first time, it downloads the speech model, about 470 MB.
+Your words appear as you speak: each phrase is written down at its pause by [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on your own computer, and nothing is uploaded.
+The first time, it downloads the speech model, about 470 MB, or a 140 MB one on computers with less than 8 GB of memory.
 You see your pace in words a minute and how many filler words you used, and so does the interviewer.
+
+Turn on Read the questions aloud, and the interviewer speaks each question as it writes it, in a natural voice from [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) that also runs on your computer.
+Math is read the way a person says it, and code stays on the screen.
+The voice downloads once, about 120 MB; Intel Macs, which Kokoro's runtime doesn't support, use the browser's voice instead.
+
+Turn on Talk hands-free for a conversation: the mic opens when it's your turn, and once you pause, your answer is sent after a short countdown you can stop.
+Speak over the interviewer, and it stops talking and listens, as it would in the room.
+Both speech models are let go after ten minutes without use, so they don't hold on to memory between sessions.
 
 ## Skills
 
@@ -212,7 +220,7 @@ The Papers page also searches arXiv, lists today's trending papers, and shows ne
 - Chats with Buddy and answer checks use your Claude or ChatGPT plan's usage limits, like any other Claude Code or Codex session.
 - Buddy gets no terminal on either app.
   On Codex it runs with a read-only sandbox, and without your own MCP servers, plugins or apps; it reads and changes files only through Deskmate, which asks you first.
-- Speech never leaves your computer.
+- Speech never leaves your computer, in either direction.
 - Coding profiles are read from the sites' public pages, and only for the handles in your settings.
 
 ## Develop
@@ -230,3 +238,5 @@ After an update, the page asks you to reload, or to restart `deskmate` if the se
 ## License
 
 [MIT](LICENSE)
+
+The interviewer's voice uses the Kokoro-82M model (Apache-2.0) and, for pronunciation, espeak-ng (GPL-3.0), which installs as its own library.

@@ -18,6 +18,7 @@ from deskmate import (
     profiles,
     reviews,
     server,
+    speech,
     voice,
 )
 from deskmate.chats import Chat, ChatStore
@@ -419,16 +420,63 @@ def test_coding_stats_are_empty_without_profiles(client):
     assert client.get("/api/progress/coding").json() == {"profiles": []}
 
 
-def test_voice_problems_are_explained(client, monkeypatch):
-    def transcribe(audio, hint):
-        assert hint == "what is attention"
-        raise voice.VoiceError("I didn't hear anything.")
+def test_a_spoken_answer_is_written_down_as_it_arrives(client, monkeypatch):
+    calls = []
 
-    monkeypatch.setattr(voice, "transcribe", transcribe)
-    response = client.post("/api/voice?hint=what is attention", content=b"RIFF")
-    assert (response.status_code, response.json()["detail"]) == (422, "I didn't hear anything.")
-    too_long = client.post("/api/voice", content=b"0" * (25 * 1024 * 1024 + 1))
-    assert too_long.status_code == 413
+    class LiveAnswer:
+        def __init__(self, hint):
+            calls.append(("start", hint))
+
+        def add(self, pcm):
+            calls.append(("add", len(pcm)))
+            if pcm == b"odd":
+                raise voice.VoiceError("The recording arrived broken.")
+            return {"text": "So", "heard": True, "speaking": True, "quiet": 0.0, "problem": ""}
+
+        def finish(self):
+            return {"text": "So, attention.", "seconds": 2.0, "words": 2, "wpm": 60, "fillers": 0}
+
+    monkeypatch.setattr(voice, "LiveAnswer", LiveAnswer)
+    key = client.post("/api/voice/live?hint=what is attention", json={}).json()["id"]
+    assert client.post(f"/api/voice/live/{key}", content=b"\0\0" * 4000).json()["text"] == "So"
+    broken = client.post(f"/api/voice/live/{key}", content=b"odd")
+    assert (broken.status_code, broken.json()["detail"]) == (422, "The recording arrived broken.")
+    too_big = client.post(f"/api/voice/live/{key}", content=b"0" * (1024 * 1024 + 1))
+    assert too_big.status_code == 413
+    assert client.post(f"/api/voice/live/{key}/finish", json={}).json()["text"] == "So, attention."
+    gone = client.post(f"/api/voice/live/{key}/finish", json={})
+    assert (gone.status_code, gone.json()["detail"]) == (
+        422,
+        "That recording has ended. Press the mic to answer again.",
+    )
+    other = client.post("/api/voice/live", json={}).json()["id"]
+    assert client.delete(f"/api/voice/live/{other}").json() == {"ok": True}
+    assert calls == [("start", "what is attention"), ("add", 8000), ("add", 3), ("start", "")]
+
+
+def test_the_interviewer_speaks_once_its_voice_is_ready(client, monkeypatch):
+    state = {"state": "missing", "progress": 0.0, "problem": ""}
+    monkeypatch.setattr(speech, "status", lambda: state)
+    monkeypatch.setattr(speech, "download", lambda: state | {"state": "downloading"})
+    assert client.get("/api/speech").json()["state"] == "missing"
+    assert client.post("/api/speech/download", json={}).json()["state"] == "downloading"
+
+    def say(text):
+        if state["state"] != "ready":
+            raise speech.SpeechError("The interviewer's voice isn't downloaded yet.")
+        return b"RIFF" + text.encode()
+
+    monkeypatch.setattr(speech, "say", say)
+    early = client.post("/api/speech", json={"text": "Hello."})
+    assert (early.status_code, early.json()["detail"]) == (
+        409,
+        "The interviewer's voice isn't downloaded yet.",
+    )
+    state["state"] = "ready"
+    monkeypatch.setattr(speech, "warm_up", lambda: None)
+    spoken = client.post("/api/speech", json={"text": "Hello."})
+    assert (spoken.headers["content-type"], spoken.content) == ("audio/wav", b"RIFFHello.")
+    assert client.post("/api/speech", json={"text": ""}).status_code == 422
 
 
 def test_unknown_api_paths_are_not_found(client):
