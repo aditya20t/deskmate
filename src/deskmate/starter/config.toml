@@ -10,7 +10,7 @@ intervals = [1, 3, 7, 16, 35]
 # One entry per thing you are studying. "file" is any Markdown file with "- [ ]" items.
 # Optional: section (only read under that heading), resources (JSON with links per item ID),
 # library (files per module number, such as "notes/{ref}_*.pdf"), read_only, note, and
-# lessons = true for the one lane where the tutor saves the lessons it plans with you.
+# lessons = true for the one lane where Buddy saves the lessons it plans with you.
 [[lanes]]
 id = "dsa"
 name = "DSA"
@@ -23,7 +23,7 @@ name = "ML concepts"
 file = "plan.md"
 section = "ML concepts"
 
-# Lessons you plan with the tutor, one section per topic. It adds them after you approve,
+# Lessons you plan with Buddy, one section per topic. It adds them after you approve,
 # creating the file the first time.
 [[lanes]]
 id = "lessons"
@@ -31,27 +31,27 @@ name = "Lessons"
 file = "lessons.md"
 lessons = true
 
-# The tutor runs on Claude Code or Codex, whichever you choose on Today, and works in your
+# Buddy, your tutor, runs on Claude Code or Codex, whichever you choose on Today, and works in your
 # study folder. Claude Code takes teaching rules from a CLAUDE.md there, and Codex from an
 # AGENTS.md, or the CLAUDE.md when there is none.
-# It reads your files, searches the web, adds review cards and sets up mock interviews.
+# It reads your files, searches the web, adds review cards and sets up practice interviews.
 # It changes your files only after you approve each change.
-[tutor]
+[buddy]
 # also_read = ["~/notes"]               # files or folders outside this one it may read
 # model = "opus"                        # for Claude Code; default: your Claude Code setting
 # codex_model = "gpt-6.2-sol"           # for Codex; default: your Codex setting
 # instructions = "Explain with code."   # your own rules, in plain words
-# Notes about you that the tutor reads at the start of every chat, so it teaches you rather than
+# Notes about you that Buddy reads at the start of every chat, so it teaches you rather than
 # anyone: your goals, background and level, how you like to learn, what's shaky. Keep them short.
 # about_me = ["about-me.md"]
 
-# Your public coding profiles, for the Progress page.
+# Your public coding profiles, for the Progress page. You can add them there, or ask Buddy.
 [profiles]
 # leetcode = "your-handle"
 # codeforces = "your-handle"
 # atcoder = "your-handle"
 
-# What counts as a day of study on the Progress page, besides reviews, chats and mocks.
+# What counts as a day of study on the Progress page, besides reviews, chats and interviews.
 [activity]
 # journal = "journal"                   # notes named 2026-01-05-topic.md
 # logs = ["log.md"]                     # Markdown tables with a Date column

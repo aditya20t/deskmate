@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 import urllib.error
 import urllib.request
 from collections import Counter
@@ -51,6 +52,10 @@ query profile($username: String!) {
 
 class _StatsError(Exception):
     """A failed fetch, already explained in plain words."""
+
+
+class _UnknownUser(_StatsError):
+    """The site has no user by that name."""
 
 
 class _Site(NamedTuple):
@@ -146,6 +151,44 @@ def site_name(platform: str) -> str:
     return _SITES[platform].name
 
 
+def handle_from(platform: str, text: str) -> str:
+    """The username in what the learner typed: the name itself, or a link to their profile on
+    the site. "" for nothing. Raises ValueError, in plain words, for anything else."""
+    text = text.strip()
+    if not text:
+        return ""
+    name = _SITES[platform].name
+    if "/" in text:
+        host, section = _PROFILE_LINKS[platform]
+        wrong = ValueError(f"That isn't a link to a {name} profile.")
+        try:
+            parts = urlsplit(text if "://" in text else f"https://{text}")
+        except ValueError:
+            raise wrong from None
+        path = [part for part in parts.path.split("/") if part]
+        if parts.netloc.lower().removeprefix("www.") != host or not path:
+            raise wrong
+        # LeetCode's older profile links have no /u/ before the name.
+        text = path[1] if path[0] == section and len(path) > 1 else path[0]
+    text = text.removeprefix("@")
+    if not _HANDLE.fullmatch(text):
+        raise ValueError(f"A username on {name} has only letters, digits, _, . and -.")
+    return text
+
+
+def check_handle(platform: str, handle: str, cache_dir: Path) -> str:
+    """Look a username up before it is saved: why to refuse it, or "" to save it. A site that
+    can't be reached doesn't stop the save; Progress says what went wrong until it answers."""
+    cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        _fetch(platform, handle, _cache_path(cache_dir, platform, handle))
+    except _UnknownUser as exc:
+        return str(exc)
+    except Exception:
+        return ""
+    return ""
+
+
 def _cache_path(cache_dir: Path, platform: str, handle: str) -> Path:
     return cache_dir / f"{platform}-{quote(handle, safe='')}.json"
 
@@ -159,12 +202,16 @@ def _platform_stats(
     if cached and not refresh and _age(cached) < max_age:
         return cached
     try:
-        entry = _entry(platform, handle, **site.fetch(handle))
+        return _fetch(platform, handle, path)
     except Exception as exc:  # One platform failing must never hide the others.
         error = _explain(site.name, exc)
         if cached:
             return {**cached, "stale": True, "error": error}
         return _entry(platform, handle, ok=False, error=error)
+
+
+def _fetch(platform: str, handle: str, path: Path) -> dict[str, Any]:
+    entry = _entry(platform, handle, **_SITES[platform].fetch(handle))
     with contextlib.suppress(StudyFileError):  # The cache only saves time.
         write_text(path, json.dumps(entry))
     return entry
@@ -230,7 +277,7 @@ def _leetcode(handle: str) -> dict[str, Any]:
     data = json.loads(_http("https://leetcode.com/graphql", payload, referer))["data"]
     user = data["matchedUser"]
     if user is None:
-        raise _StatsError(f"LeetCode has no user called {handle}.")
+        raise _UnknownUser(f"LeetCode has no user called {handle}.")
     solved = {
         row["difficulty"]: row["count"] for row in user["submitStatsGlobal"]["acSubmissionNum"]
     }
@@ -313,7 +360,7 @@ def _codeforces_api(method: str, handle: str) -> Any:
     if reply["status"] != "OK":
         comment = reply.get("comment", "")
         if comment.endswith("not found"):
-            raise _StatsError(f"Codeforces has no user called {handle}.")
+            raise _UnknownUser(f"Codeforces has no user called {handle}.")
         raise _StatsError(f"Codeforces refused the request: {comment}")
     return reply["result"]
 
@@ -341,7 +388,7 @@ def _atcoder(handle: str) -> dict[str, Any]:
             _http(profile)
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
-                raise _StatsError(f"AtCoder has no user called {handle}.") from None
+                raise _UnknownUser(f"AtCoder has no user called {handle}.") from None
             raise
     rated = [row for row in history if row["IsRated"]]
     days = [_local_day(datetime.fromisoformat(row["EndTime"]).timestamp()) for row in rated]
@@ -416,6 +463,12 @@ def _now() -> datetime:
     return datetime.now().astimezone()
 
 
+_HANDLE = re.compile(r"[A-Za-z0-9_.-]{1,40}")
+_PROFILE_LINKS = {  # a profile link's site, and the part of the path before the username
+    "leetcode": ("leetcode.com", "u"),
+    "codeforces": ("codeforces.com", "profile"),
+    "atcoder": ("atcoder.jp", "users"),
+}
 _SITES = {
     "leetcode": _Site("LeetCode", "https://leetcode.com/u/{}/", "submissions", _leetcode),
     "codeforces": _Site("Codeforces", "https://codeforces.com/profile/{}", "accepted", _codeforces),

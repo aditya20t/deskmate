@@ -212,7 +212,7 @@ export function Review() {
           <RatingButtons card={card} disabled={saving} rate={rate} />
           {answer.trim() && verdict === null && (
             <button type="button" className="quiet check" onClick={() => void check()}>
-              Check my answer with the tutor
+              Check my answer with Buddy
             </button>
           )}
         </>
@@ -307,7 +307,7 @@ function Finished({ data, results, more }: FinishedProps) {
         cards: missed.map((card) => card.id),
         prompted: true,
       });
-      navigate(`/tutor/${chat.id}`);
+      navigate(`/buddy/${chat.id}`);
     } catch (problem) {
       setError(errorText(problem));
       setOpening(false);
@@ -336,7 +336,7 @@ function Finished({ data, results, more }: FinishedProps) {
             disabled={opening}
             onClick={() => void goOver()}
           >
-            {opening ? "Opening the tutor" : "Go over the misses with the tutor"}
+            {opening ? "Opening the chat" : "Go over the misses with Buddy"}
           </button>
         )}
         {left > 0 && (

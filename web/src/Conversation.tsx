@@ -59,7 +59,7 @@ export function Conversation({ id, home }: ConversationProps) {
               continues: id,
               prompted: true,
             });
-            navigate(`/tutor/${next.id}`);
+            navigate(`/buddy/${next.id}`);
           });
         }}
       />

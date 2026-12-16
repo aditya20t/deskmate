@@ -97,7 +97,7 @@ function Lobby({ chat, error, sending, start, remove }: LobbyProps) {
           <>
             {" "}
             It was set up from your chat{" "}
-            <Link to={`/tutor/${chat.source.id}`}>{chat.source.title}</Link>, and your interviewer
+            <Link to={`/buddy/${chat.source.id}`}>{chat.source.title}</Link>, and your interviewer
             knows where you got stuck there.
           </>
         )}
@@ -320,7 +320,7 @@ function Report({ chat, error, act, remove }: ReportProps) {
     setOpening(true);
     await act(async () => {
       const { chat: tutorChat } = await api.reviewMock(chat.id);
-      navigate(`/tutor/${tutorChat}`);
+      navigate(`/buddy/${tutorChat}`);
     });
     setOpening(false);
   };
@@ -345,7 +345,7 @@ function Report({ chat, error, act, remove }: ReportProps) {
       )}
       <div className="report-actions">
         <button type="button" className="primary" disabled={opening} onClick={() => void review()}>
-          Go over it with the tutor
+          Go over it with Buddy
         </button>
         <Link to="/interviews" className="button">
           Set up another

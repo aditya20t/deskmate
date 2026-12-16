@@ -663,3 +663,80 @@ def test_today_shows_the_check_in_and_ticks_free_tasks(client, home):
     assert refused.status_code == 409
     assert "ticks itself" in refused.json()["detail"]
     assert client.post("/api/today/plan/9", json={"done": True}).status_code == 409
+
+
+@pytest.fixture
+def sites(monkeypatch):
+    """LeetCode, which knows alice, and Codeforces, which knows no one. Records who was asked."""
+    asked: list[str] = []
+
+    def answer(url, payload=None, headers=None):
+        if url != "https://leetcode.com/graphql":
+            asked.append(url)
+            return json.dumps({"status": "FAILED", "comment": "handles: User not found"}).encode()
+        name = payload["variables"]["username"]
+        asked.append(name)
+        if name != "alice":
+            return json.dumps({"data": {"matchedUser": None}}).encode()
+        user = {
+            "submitStatsGlobal": {"acSubmissionNum": [{"difficulty": "All", "count": 7}]},
+            "userCalendar": {"submissionCalendar": "{}"},
+        }
+        data = {
+            "matchedUser": user,
+            "userContestRanking": None,
+            "userContestRankingHistory": [],
+            "recentAcSubmissionList": [],
+        }
+        return json.dumps({"data": data}).encode()
+
+    monkeypatch.setattr(profiles, "_http", answer)
+    return asked
+
+
+def test_coding_profiles_are_added_on_progress_once_each_site_knows_them(client, home, sites):
+    settings = home / ".deskmate" / "config.toml"
+    refused = client.put(
+        "/api/progress/coding",
+        json={"leetcode": "https://leetcode.com/u/alice/", "codeforces": "ghost"},
+    )
+    assert refused.status_code == 422
+    assert refused.json()["fields"] == {"codeforces": "Codeforces has no user called ghost."}
+    assert settings.read_text() == CONFIG
+
+    saved = client.put(
+        "/api/progress/coding", json={"leetcode": "https://leetcode.com/u/alice/", "codeforces": ""}
+    )
+    assert [(entry["handle"], entry["solved"]) for entry in saved.json()["profiles"]] == [
+        ("alice", 7)
+    ]
+    assert settings.read_text() == (
+        CONFIG + "\n# Your public coding profiles, for the Progress page.\n[profiles]\n"
+        'leetcode = "alice"\n'
+    )
+    assert load_config(home).profiles == {"leetcode": "alice"}
+
+    # Progress shows what the look-up fetched, without asking LeetCode again.
+    asked = len(sites)
+    assert client.get("/api/progress/coding").json()["profiles"][0]["solved"] == 7
+    assert len(sites) == asked
+
+
+def test_changing_profiles_leaves_the_rest_of_the_settings_as_written(client, home, sites):
+    settings = home / ".deskmate" / "config.toml"
+    mine = '\n# My handles.\n[profiles]\n# leetcode = "your-handle"\natcoder = "old"  # contests\n'
+    settings.write_text(CONFIG + mine)
+
+    assert client.put("/api/progress/coding", json={"leetcode": "@alice", "atcoder": ""}).is_success
+    assert settings.read_text() == (
+        CONFIG + '\n# My handles.\n[profiles]\n# leetcode = "your-handle"\nleetcode = "alice"\n'
+    )
+
+    # A username that hasn't changed isn't looked up again, and a link to the wrong site is
+    # refused before any site is asked.
+    asked = len(sites)
+    refused = client.put(
+        "/api/progress/coding", json={"leetcode": "alice", "codeforces": "leetcode.com/u/alice"}
+    )
+    assert refused.json()["fields"] == {"codeforces": "That isn't a link to a Codeforces profile."}
+    assert len(sites) == asked

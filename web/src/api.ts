@@ -338,8 +338,13 @@ export interface ProgressData {
   lanes: { name: string; done: number; total: number }[];
 }
 
+export type Platform = "leetcode" | "codeforces" | "atcoder";
+
+/** A username or a profile link for each site to change; "" takes one away. */
+export type Handles = Partial<Record<Platform, string>>;
+
 export interface CodingProfile {
-  platform: "leetcode" | "codeforces" | "atcoder";
+  platform: Platform;
   handle: string;
   url: string;
   ok: boolean;
@@ -364,6 +369,8 @@ class ApiError extends Error {
     readonly status: number,
     /** Where a browser can get a PDF that the site wouldn't give Deskmate. */
     readonly saveFrom = "",
+    /** What was wrong with each field of a form, by the field's name. */
+    readonly fields: Record<string, string> = {},
   ) {
     super(message);
   }
@@ -391,11 +398,16 @@ async function request<T>(path: string, body?: unknown, method = "POST"): Promis
   }
   const data: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    const { detail, saveFrom } = (data ?? {}) as { detail?: unknown; saveFrom?: unknown };
+    const { detail, saveFrom, fields } = (data ?? {}) as {
+      detail?: unknown;
+      saveFrom?: unknown;
+      fields?: unknown;
+    };
     throw new ApiError(
       typeof detail === "string" ? detail : "Something went wrong. Try again.",
       response.status,
       typeof saveFrom === "string" ? saveFrom : "",
+      fieldProblems(fields),
     );
   }
   return data as T;
@@ -481,7 +493,18 @@ export const api = {
   progress: () => request<ProgressData>("/api/progress"),
   coding: (refresh = false) =>
     request<{ profiles: CodingProfile[] }>(`/api/progress/coding${refresh ? "?refresh=true" : ""}`),
+  saveCoding: (handles: Handles) =>
+    request<{ profiles: CodingProfile[] }>("/api/progress/coding", handles, "PUT"),
 };
+
+function fieldProblems(fields: unknown): Record<string, string> {
+  if (typeof fields !== "object" || fields === null) return {};
+  return Object.fromEntries(
+    Object.entries(fields).filter(
+      (entry): entry is [string, string] => typeof entry[1] === "string",
+    ),
+  );
+}
 
 export function figureUrl(figure: Figure): string {
   const { page, top, bottom, left, right } = figure;
@@ -500,4 +523,8 @@ export function errorStatus(error: unknown): number {
 
 export function errorSaveFrom(error: unknown): string {
   return error instanceof ApiError ? error.saveFrom : "";
+}
+
+export function errorFields(error: unknown): Record<string, string> {
+  return error instanceof ApiError ? error.fields : {};
 }

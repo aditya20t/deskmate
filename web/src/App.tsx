@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 import { useStaleness } from "./live";
 import { Review } from "./Review";
 import { Link, redirect, usePath } from "./router";
@@ -15,20 +15,33 @@ const Progress = lazy(() => import("./Progress"));
 const PAGES: { to: string; name: string; short?: string }[] = [
   { to: "/", name: "Today" },
   { to: "/review", name: "Review" },
-  { to: "/tutor", name: "Tutor" },
+  { to: "/buddy", name: "Buddy" },
   { to: "/interviews", name: "Interviewer", short: "Interview" },
   { to: "/papers", name: "Papers" },
   { to: "/progress", name: "Progress" },
 ];
 
+/** Pages that had other names before, so that their old links still work. */
+const RENAMED = new Map([
+  ["mocks", "interviews"],
+  ["tutor", "buddy"],
+]);
+
 export function App() {
   const path = usePath();
   const [, section = "", id = ""] = path.split("/");
-  const current = section === "mocks" ? "/interviews" : `/${section}`;
+  const renamed = RENAMED.get(section);
+  const current = `/${renamed ?? section}`;
   useEffect(() => {
-    // Interviews were "mocks" before, and their old links should still work.
-    if (section === "mocks") redirect(path.replace(/^\/mocks/, "/interviews"));
-  }, [section, path]);
+    if (renamed) redirect(path.replace(`/${section}`, `/${renamed}`));
+  }, [renamed, section, path]);
+  const nav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    // On the narrowest phones the menu scrolls; keep the current page in sight.
+    nav.current
+      ?.querySelector("[aria-current]")
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [current]);
   return (
     <>
       <header className="topbar">
@@ -37,7 +50,7 @@ export function App() {
             <img src="/icon.svg" alt="" width="28" height="28" />
             <span>Deskmate</span>
           </Link>
-          <nav aria-label="Main">
+          <nav aria-label="Main" ref={nav}>
             {PAGES.map(({ to, name, short }) => (
               <Link key={to} to={to} current={current === to}>
                 {short ? (
@@ -59,7 +72,7 @@ export function App() {
         <Suspense fallback={<p className="loading">Loading</p>}>
           {current === "/" && <Today />}
           {current === "/review" && <Review />}
-          {current === "/tutor" && <Tutor chatId={id} />}
+          {current === "/buddy" && <Tutor chatId={id} />}
           {current === "/interviews" && <Mocks mockId={id} />}
           {current === "/papers" && <Papers />}
           {current === "/progress" && <Progress />}

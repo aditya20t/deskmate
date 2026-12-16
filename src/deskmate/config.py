@@ -6,17 +6,26 @@ and history in its ``.deskmate`` folder. Paths in the settings are relative to t
 
 from __future__ import annotations
 
+import threading
 import tomllib
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any
 
+import tomlkit
+from tomlkit.exceptions import TOMLKitError
+from tomlkit.items import Comment, InlineTable, Null, Table
+
 from .cards import DEFAULT_INTERVALS
+from .files import write_text
 
 APP_FOLDER = ".deskmate"
 HOME = Path.home() / ".deskmate"  # remembers which study folder to open
 PLATFORMS = ("leetcode", "codeforces", "atcoder")
+
+_saving = threading.Lock()  # one change to the settings file at a time
+_PROFILES = "# Your public coding profiles, for the Progress page.\n[profiles]\n"
 
 
 class ConfigError(Exception):
@@ -144,7 +153,7 @@ def load_config(folder: Path) -> Config:
         raise ConfigError("Only one [[lanes]] entry can have lessons = true.")
     if lessons and lessons[0].read_only:
         raise ConfigError(
-            f'Lane "{lessons[0].id}" holds lessons the tutor adds, so it cannot be read_only.'
+            f'Lane "{lessons[0].id}" holds lessons Buddy adds, so it cannot be read_only.'
         )
     if len(ids) != len(set(ids)):
         raise ConfigError("Every [[lanes]] entry needs its own id.")
@@ -220,13 +229,17 @@ def _intervals(deck: dict[str, Any]) -> tuple[int, ...]:
 
 
 def _tutor(data: dict[str, Any], folder: Path) -> TutorConfig:
-    entry = _table(data, "tutor", required=False)
+    # Buddy was called the tutor before, and settings written then still say [tutor].
+    if "buddy" in data and "tutor" in data:
+        raise ConfigError("Your settings have both [buddy] and [tutor]. Keep only [buddy].")
+    name = "tutor" if "tutor" in data else "buddy"
+    entry, where = _table(data, name, required=False), f"[{name}]"
     return TutorConfig(
-        also_read=tuple(_path(path, folder) for path in _texts(entry, "also_read", "[tutor]")),
-        model=_optional(entry, "model", "[tutor]"),
-        instructions=_optional(entry, "instructions", "[tutor]") or "",
-        about_me=tuple(_path(path, folder) for path in _texts(entry, "about_me", "[tutor]")),
-        codex_model=_optional(entry, "codex_model", "[tutor]"),
+        also_read=tuple(_path(path, folder) for path in _texts(entry, "also_read", where)),
+        model=_optional(entry, "model", where),
+        instructions=_optional(entry, "instructions", where) or "",
+        about_me=tuple(_path(path, folder) for path in _texts(entry, "about_me", where)),
+        codex_model=_optional(entry, "codex_model", where),
     )
 
 
@@ -253,6 +266,58 @@ def _profiles(data: dict[str, Any]) -> dict[str, str]:
     if unknown:
         raise ConfigError(f"[profiles] knows {', '.join(PLATFORMS)}, not {', '.join(unknown)}.")
     return {platform: _text(entry, platform, "[profiles]").strip() for platform in entry}
+
+
+def save_profiles(folder: Path, handles: dict[str, str]) -> None:
+    """Make [profiles] in the settings name exactly these handles, leaving the rest of the file,
+    comments included, as it was."""
+    path = settings_path(folder)
+    with _saving:
+        try:
+            text = path.read_text(encoding="utf-8")
+            document = tomlkit.parse(text)
+            if "profiles" not in document:
+                if not handles:
+                    return
+                document = tomlkit.parse(f"{text.rstrip()}\n\n{_PROFILES}")
+        except (OSError, UnicodeDecodeError, TOMLKitError) as exc:
+            raise ConfigError(f"Could not read {path}: {exc}") from exc
+        table = document["profiles"]
+        if isinstance(table, InlineTable):
+            fresh = tomlkit.inline_table()
+            fresh.update(
+                {platform: handles[platform] for platform in PLATFORMS if handles.get(platform)}
+            )
+            document["profiles"] = fresh
+        elif isinstance(table, Table):
+            for platform in PLATFORMS:
+                if handles.get(platform) and platform in table:
+                    table[platform] = handles[platform]
+                elif platform in table:
+                    del table[platform]
+            place = _end_of_own_lines(table)
+            for platform in PLATFORMS:
+                if handles.get(platform) and platform not in table:
+                    if place < len(table.value.body):
+                        table.value._insert_at(place, platform, handles[platform])
+                    else:
+                        table[platform] = handles[platform]  # at the very end of the file
+                    place += 1
+        else:
+            raise ConfigError(f"[profiles] in {path} should be a table of usernames.")
+        write_text(path, tomlkit.dumps(document))
+
+
+def _end_of_own_lines(table: Table) -> int:
+    """Where a new key goes in a table: after its last key, or after the comments right under
+    its header, such as commented-out examples. A comment after a blank line is about the next
+    table, which tomlkit keeps at the end of this one."""
+    body = table.value.body
+    place = max((index + 1 for index, (key, _) in enumerate(body) if key is not None), default=0)
+    # A key taken out leaves a Null in its place.
+    while place < len(body) and isinstance(body[place][1], Comment | Null):
+        place += 1
+    return place
 
 
 def _lane(entry: dict[str, Any], folder: Path) -> LaneConfig:

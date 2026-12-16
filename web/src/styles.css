@@ -2860,8 +2860,50 @@ fieldset legend {
   gap: 1rem;
 }
 
-.section-head button {
+.section-head > button,
+.section-actions {
   margin-right: -1.125rem;
+}
+
+.section-actions {
+  display: flex;
+}
+
+.profile-form {
+  display: grid;
+  gap: 1rem;
+  padding: 1.25rem;
+}
+
+.profile-form > p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.profile-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: 1rem;
+}
+
+/* A problem under one box mustn't push the boxes beside it down. */
+.profile-fields > .field {
+  align-content: start;
+}
+
+.field > .inline-problem {
+  font-size: 0.875rem;
+}
+
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+}
+
+.form-actions .note {
+  margin: 0;
 }
 
 .profiles {
@@ -3237,9 +3279,24 @@ fieldset legend {
   }
 }
 
-/* The narrowest phones: smaller menu text, so all six pages and the mode button fit. */
-@media (max-width: 23rem) {
+/* Phones: smaller menu text and tighter spacing, so all six pages and the mode button fit
+   from 360px up. On narrower screens the menu scrolls, with the current page in view. */
+@media (max-width: 25rem) {
+  .topbar-inner {
+    gap: 0;
+  }
+
   nav a {
     font-size: 0.75rem;
+  }
+}
+
+@media (max-width: 23rem) {
+  .topbar-inner {
+    padding-inline: 0.75rem;
+  }
+
+  nav a {
+    padding-inline: 0.1875rem;
   }
 }

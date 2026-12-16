@@ -348,7 +348,7 @@ def test_the_next_lesson_can_be_planned_by_name_and_ticks_itself(home):
     ("extra", "message"),
     [
         ('[[lanes]]\nid = "more"\nname = "More"\nfile = "more.md"\nlessons = true\n', "Only one"),
-        (None, 'Lane "lessons" holds lessons the tutor adds, so it cannot be read_only.'),
+        (None, 'Lane "lessons" holds lessons Buddy adds, so it cannot be read_only.'),
     ],
 )
 def test_one_lessons_lane_that_the_tutor_can_write(home, extra, message):

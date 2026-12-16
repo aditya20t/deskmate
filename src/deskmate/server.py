@@ -18,7 +18,19 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StringConstraints
 
-from . import accounts, apps, days, grading, lookback, papers, profiles, reviews, voice, wrapup
+from . import (
+    accounts,
+    apps,
+    days,
+    grading,
+    handles,
+    lookback,
+    papers,
+    profiles,
+    reviews,
+    voice,
+    wrapup,
+)
 from .cards import parse_deck
 from .chats import Chat, ChatStore, item_chat
 from .config import Config, ConfigError, LaneConfig, load_config
@@ -65,6 +77,17 @@ class TutorChoice(BaseModel):
 
 class Completion(BaseModel):
     done: bool
+
+
+_Handle = Annotated[str, StringConstraints(max_length=300)]
+
+
+class Handles(BaseModel):
+    """Coding profile usernames or links. A site left out keeps its username; "" removes it."""
+
+    leetcode: _Handle | None = None
+    codeforces: _Handle | None = None
+    atcoder: _Handle | None = None
 
 
 def create_app(folder: Path, today: Callable[[], date] = date.today) -> FastAPI:
@@ -240,6 +263,21 @@ def create_app(folder: Path, today: Callable[[], date] = date.today) -> FastAPI:
             current.profile_cache,
             refresh=refresh,
             max_age=timedelta(hours=3),
+        )
+        return {"profiles": stats}
+
+    @app.put("/api/progress/coding")
+    async def save_coding(update: Handles) -> Any:
+        """Save the coding profiles, each new one looked up on its site first."""
+        current = config()
+        try:
+            saved = await asyncio.to_thread(
+                handles.update, current, update.model_dump(exclude_none=True)
+            )
+        except handles.HandleError as exc:
+            return JSONResponse({"detail": str(exc), "fields": exc.fields}, status_code=422)
+        stats = await asyncio.to_thread(
+            profiles.coding_stats, saved, current.profile_cache, max_age=timedelta(hours=3)
         )
         return {"profiles": stats}
 
