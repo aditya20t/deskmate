@@ -2577,6 +2577,12 @@ button.link:hover {
   gap: 1rem;
 }
 
+.voice-note {
+  margin-top: 0.5rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
 .voice-switches .toggle {
   font-weight: 500;
 }

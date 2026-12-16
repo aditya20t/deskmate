@@ -5,6 +5,10 @@ installed as its own library) gives the pronunciation. The model, about 120 MB, 
 into ~/.deskmate/models. Text is read the way a person would say it: math in words, code left on
 the screen. Where Kokoro can't run (Intel Macs, which ONNX Runtime no longer supports), the page
 falls back to the browser's own voice.
+
+The model comes from Hugging Face or from kokoro-onnx's GitHub release, whichever keeps up: a
+download that stalls or crawls carries on from the other, where it stopped, and every file is
+checked against its SHA-256 before it is used.
 """
 
 from __future__ import annotations
@@ -12,10 +16,13 @@ from __future__ import annotations
 import hashlib
 import io
 import re
+import socket
 import threading
+import time
+import urllib.error
 import urllib.request
 import wave
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +35,7 @@ VOICE = "af_heart"
 LONGEST = 2_000  # characters read in one go
 IDLE = 10 * 60  # seconds without use before the model is let go
 _RELEASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0"
+_MIRROR = "https://huggingface.co/speaches-ai/Kokoro-82M-v1.0-ONNX-int8/resolve/main"
 FILES = {
     "kokoro-v1.0.int8.onnx": (
         92_361_271,
@@ -38,7 +46,16 @@ FILES = {
         "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d",
     ),
 }
-_CHUNK = 1 << 20
+# Where each file can be fetched, in the order to try. The copies are byte for byte the same.
+_SOURCES = {
+    "kokoro-v1.0.int8.onnx": (f"{_MIRROR}/model.onnx", f"{_RELEASE}/kokoro-v1.0.int8.onnx"),
+    "voices-v1.0.bin": (f"{_MIRROR}/voices.bin", f"{_RELEASE}/voices-v1.0.bin"),
+}
+_CHUNK = 1 << 16
+_STALL = 60  # seconds without a byte before a try gives up
+_TRIES = 5  # tries in all, after stalls and dropped connections
+_PAUSE = 2.0  # seconds before trying again, doubling each time
+_PACE = (15.0, 1 << 19)  # too slow: under 512 KB in 15 seconds, while another source may be faster
 
 
 class SpeechError(Exception):
@@ -71,7 +88,8 @@ def status() -> dict[str, Any]:
         state = "ready"
     else:
         state = "missing"
-    return {"state": state, "progress": progress["share"], "problem": progress["problem"]}
+    problem = "" if state == "ready" else progress["problem"]  # a failed try that's since done
+    return {"state": state, "progress": progress["share"], "problem": problem}
 
 
 def download() -> dict[str, Any]:
@@ -200,36 +218,111 @@ _progress: dict[str, Any] = {"running": False, "share": 0.0, "problem": ""}
 def _download() -> None:
     total = sum(size for size, _ in FILES.values())
     done = 0
+    problem = ""
     try:
         folder().mkdir(parents=True, exist_ok=True)
         for name, (size, digest) in FILES.items():
             path = folder() / name
             if not path.is_file():
-                _fetch(name, path, digest, lambda got, start=done: _report((start + got) / total))
+                _fetch(name, path, size, digest, partial(_report_file, done, total))
             done += size
             _report(done / total)
-        problem = ""
-    except (OSError, SpeechError) as exc:
-        problem = f"The voice couldn't be downloaded: {exc}. Check the connection and try again."
-    with _progress_lock:
-        _progress.update(running=False, problem=problem)
+    except SpeechError as exc:
+        problem = f"The voice couldn't be downloaded: {exc}. Try again to start it over."
+    except OSError as exc:
+        problem = (
+            f"The voice couldn't be downloaded: {_why(exc)}. Check your connection, then try "
+            "again: it carries on where it stopped."
+        )
+    except Exception as exc:  # whatever it was, the page must not wait on it forever
+        problem = f"The voice couldn't be downloaded: {exc}."
+    finally:
+        with _progress_lock:
+            _progress.update(running=False, problem=problem)
 
 
-def _fetch(name: str, path: Path, digest: str, progress: Any) -> None:
-    partial = path.with_suffix(path.suffix + ".part")
-    request = urllib.request.Request(f"{_RELEASE}/{name}", headers={"User-Agent": "Deskmate"})
-    hasher = hashlib.sha256()
-    got = 0
-    with urllib.request.urlopen(request, timeout=30) as response, partial.open("wb") as out:
-        while chunk := response.read(_CHUNK):
-            out.write(chunk)
-            hasher.update(chunk)
-            got += len(chunk)
-            progress(got)
-    if hasher.hexdigest() != digest:
-        partial.unlink(missing_ok=True)
+def _why(exc: OSError) -> str:
+    """What went wrong with the connection, in a few plain words."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"the server answered {exc.code}"
+    reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+    for kind, words in _REASONS:
+        if isinstance(reason, kind):
+            return words
+    return str(reason)
+
+
+_REASONS: tuple[tuple[type[BaseException], str], ...] = (
+    (TimeoutError, "the connection stalled"),
+    (socket.gaierror, "this computer seems to be offline"),
+    (ConnectionRefusedError, "the server refused the connection"),
+    (ConnectionResetError, "the connection dropped"),
+)
+
+
+def _report_file(start: int, total: int, got: int) -> None:
+    _report((start + got) / total)
+
+
+class _TooSlow(Exception):
+    """A source is sending too slowly, and another may do better."""
+
+
+def _fetch(name: str, path: Path, size: int, digest: str, progress: Any) -> None:
+    """Download one file, from whichever source keeps up, carrying on from what a stalled or
+    stopped try left behind, then check it."""
+    part = path.with_suffix(path.suffix + ".part")
+    sources = _SOURCES.get(name, (f"{_RELEASE}/{name}",))
+    slow: set[str] = set()
+    which = failures = 0
+    while not part.is_file() or part.stat().st_size < size:
+        url = sources[which % len(sources)]
+        try:
+            # Watch the pace only while some other source hasn't been tried and found slow too.
+            _fetch_from(url, part, size, progress, watch=len(slow | {url}) < len(sources))
+        except _TooSlow:
+            slow.add(url)
+            which += 1
+        except OSError:
+            failures += 1
+            if failures >= _TRIES:
+                raise
+            which += 1
+            time.sleep(_PAUSE * 2 ** (failures - 1))
+    if _sha256(part) != digest:
+        part.unlink(missing_ok=True)
         raise SpeechError(f"{name} arrived damaged")
-    partial.replace(path)
+    part.replace(path)
+
+
+def _fetch_from(url: str, part: Path, size: int, progress: Any, watch: bool) -> None:
+    """Add to ``part`` from ``url``, from where it ends, until the file is whole."""
+    have = part.stat().st_size if part.is_file() else 0
+    headers = {"User-Agent": "Deskmate"} | ({"Range": f"bytes={have}-"} if have else {})
+    request = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(request, timeout=_STALL) as response:
+        if have and response.status != 206:
+            have = 0  # the source sends the whole file: start over
+        with part.open("ab" if have else "wb") as out:
+            window, since = time.monotonic(), have
+            while chunk := response.read1(_CHUNK):
+                out.write(chunk)
+                have += len(chunk)
+                progress(have)
+                if watch and time.monotonic() - window >= _PACE[0]:
+                    if have - since < _PACE[1]:
+                        raise _TooSlow(url)
+                    window, since = time.monotonic(), have
+    if have < size:
+        raise ConnectionError("the connection closed before the end")
+
+
+def _sha256(path: Path) -> str:
+    hasher = hashlib.sha256()
+    with path.open("rb") as file:
+        while block := file.read(1 << 20):
+            hasher.update(block)
+    return hasher.hexdigest()
 
 
 def _report(share: float) -> None:

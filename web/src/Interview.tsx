@@ -252,6 +252,7 @@ function Stage({ chat, error, running, sending, send, stop, end, settings }: Sta
               </button>
             </div>
           </div>
+          <VoiceNote settings={settings} />
           {answer && (
             <p className="said">
               <span>You:</span> {answer.text}
@@ -508,6 +509,7 @@ function useInterviewerVoice(chat: Chat | null, on: boolean): InterviewerVoice {
   const [speaking, setSpeaking] = useState(false);
   const [status, setStatus] = useState<SpeechStatus | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const retrying = useRef(false); // the learner pressed Try again
   const ready = useRef(false);
   const speaker = useRef<Speaker | null>(null);
   const read = useRef<{ index: number; upTo: number } | null>(null);
@@ -529,7 +531,11 @@ function useInterviewerVoice(chat: Chat | null, on: boolean): InterviewerVoice {
     let stopped = false;
     const check = async () => {
       let found = await api.speechStatus();
-      if (found.state === "missing" && !found.problem) found = await api.downloadSpeech();
+      // Start the download once, and again after a failure only when asked to.
+      if (found.state === "missing" && (!found.problem || retrying.current)) {
+        retrying.current = false;
+        found = await api.downloadSpeech();
+      }
       if (stopped) return;
       ready.current = found.state === "ready";
       setStatus(found);
@@ -567,6 +573,7 @@ function useInterviewerVoice(chat: Chat | null, on: boolean): InterviewerVoice {
       speaker.current?.say(text);
     },
     retry: () => {
+      retrying.current = true;
       setAttempt((count) => count + 1);
     },
   };
@@ -688,7 +695,36 @@ function voiceNote(status: SpeechStatus | null, on: boolean): string {
     return `Getting the interviewer's voice, ${Math.round(status.progress * 100)}% of 120 MB.`;
   }
   if (status?.state === "unavailable") return "In your browser's voice, on this computer.";
+  if (on && status?.state === "missing" && status.problem) {
+    return "In your browser's voice until the natural one is downloaded.";
+  }
   return "In a natural voice that runs on this computer.";
+}
+
+/** During the interview: says so when the questions are read in the browser's voice because the
+ * natural one is still on its way or couldn't be downloaded. */
+function VoiceNote({ settings }: { settings: VoiceSettings }) {
+  const { readAloud, voice } = settings;
+  const status = voice.status;
+  if (!readAloud || !status || status.state === "ready" || status.state === "unavailable") {
+    return null;
+  }
+  if (status.problem) {
+    return (
+      <p className="voice-note" role="status">
+        Reading in your browser's voice. {status.problem}{" "}
+        <button type="button" className="link" onClick={voice.retry}>
+          Try again
+        </button>
+      </p>
+    );
+  }
+  return (
+    <p className="voice-note" role="status">
+      Reading in your browser's voice until the natural one is ready,{" "}
+      {Math.round(status.progress * 100)}% of 120 MB.
+    </p>
+  );
 }
 
 /** The same choices, small, during the interview. */
