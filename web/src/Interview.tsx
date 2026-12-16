@@ -42,7 +42,7 @@ export function InterviewRoom({ id }: { id: string }) {
         chat={chat}
         error={error}
         sending={sending}
-        start={(style) => talk(() => api.startMock(id, style))}
+        start={(style) => talk(() => api.startMock(id, style, readAloud))}
         remove={remove}
         settings={settings}
       />
@@ -57,9 +57,9 @@ export function InterviewRoom({ id }: { id: string }) {
       error={lost || error}
       running={running}
       sending={sending}
-      send={(text, spoken) => talk(() => api.send(id, text, spoken))}
+      send={(text, spoken) => talk(() => api.send(id, text, spoken, false, readAloud))}
       stop={() => act(() => api.stop(id)).then(() => undefined)}
-      end={() => talk(() => api.endMock(id))}
+      end={() => talk(() => api.endMock(id, readAloud))}
       settings={settings}
     />
   );
@@ -308,7 +308,7 @@ function Stage({ chat, error, running, sending, send, stop, end, settings }: Sta
                   type="button"
                   disabled={running}
                   onClick={() => {
-                    voice.repeat(text);
+                    if (reply) voice.repeat(heard(reply).text);
                   }}
                 >
                   Repeat the question
@@ -356,6 +356,20 @@ function replyText(reply: TutorReply): string {
     .map((part) => (part.kind === "text" ? part.text : ""))
     .filter(Boolean)
     .join("\n\n");
+}
+
+/** What to read aloud of a reply, and whether all of it is there: the interviewer's transcript,
+ * as it arrives. A reply that ends without one is read from the screen's text, with its formulas
+ * put into words. */
+function heard(reply: TutorReply): { text: string; whole: boolean } {
+  const parts = reply.parts.filter((part) => part.kind === "text" && part.spoken);
+  const done = reply.state !== "running";
+  if (parts.length > 0) {
+    const text = parts.map((part) => (part.kind === "text" ? (part.spoken ?? "") : "")).join(" ");
+    const whole = parts.every((part) => part.kind === "text" && part.spokenDone);
+    return { text, whole: done || whole };
+  }
+  return { text: done ? replyText(reply) : "", whole: done };
 }
 
 interface ReportProps {
@@ -552,14 +566,14 @@ function useInterviewerVoice(chat: Chat | null, on: boolean): InterviewerVoice {
     if (!chat) return;
     const index = chat.messages.length - 1;
     const last = chat.messages[index];
-    const text = last?.role === "tutor" ? replyText(last) : "";
+    const { text, whole } = last?.role === "tutor" ? heard(last) : { text: "", whole: false };
     if (read.current === null || !on) {
       read.current = { index, upTo: text.length }; // what was already there isn't read out
       return;
     }
     if (last?.role !== "tutor") return;
     if (read.current.index !== index) read.current = { index, upTo: 0 };
-    const { parts, upTo } = sentences(text, read.current.upTo, last.state !== "running");
+    const { parts, upTo } = sentences(text, read.current.upTo, whole);
     read.current.upTo = upTo;
     for (const part of parts) speaker.current?.say(part);
   }, [chat, on]);

@@ -44,6 +44,7 @@ class NewMessage(BaseModel):
     text: Text
     voice: Voice | None = None
     prompted: bool = False
+    listening: bool = False  # in an interview: the reply is read aloud
 
 
 class Answer(BaseModel):
@@ -58,6 +59,11 @@ class NewMock(BaseModel):
 
 class StartMock(BaseModel):
     style: Literal["real", "coach"] = "real"
+    listening: bool = False
+
+
+class EndMock(BaseModel):
+    listening: bool = False
 
 
 def tutor_router(tutor: Tutor, streams: Streams) -> APIRouter:
@@ -97,7 +103,12 @@ def tutor_router(tutor: Tutor, streams: Streams) -> APIRouter:
     async def send_message(chat_id: str, message: NewMessage) -> dict[str, Any]:
         voice = message.voice.model_dump() if message.voice else None
         return _view(
-            tutor, _act(lambda: tutor.send(chat_id, message.text, voice, message.prompted))
+            tutor,
+            _act(
+                lambda: tutor.send(
+                    chat_id, message.text, voice, message.prompted, message.listening
+                )
+            ),
         )
 
     @router.post("/chats/{chat_id}/wrap-up")
@@ -149,19 +160,22 @@ def tutor_router(tutor: Tutor, streams: Streams) -> APIRouter:
 
     @router.post("/mocks/{chat_id}/start")
     async def start_mock(chat_id: str, start: StartMock | None = None) -> dict[str, Any]:
-        style = start.style if start else "real"
-        return _view(tutor, _act(lambda: tutor.start_mock(chat_id, style)))
+        start = start or StartMock()
+        return _view(tutor, _act(lambda: tutor.start_mock(chat_id, start.style, start.listening)))
 
     @router.post("/mocks/{chat_id}/review")
     async def review_mock(chat_id: str) -> dict[str, str]:
         return {"chat": _act(lambda: tutor.review_mock(chat_id))}
 
     @router.post("/mocks/{chat_id}/end")
-    async def end_mock(chat_id: str) -> dict[str, Any]:
+    async def end_mock(chat_id: str, end: EndMock | None = None) -> dict[str, Any]:
         chat = _find(tutor, chat_id)
         if chat.kind != "mock" or chat.meta.get("state") != "running":
             raise HTTPException(409, "This interview isn't running.")
-        return _view(tutor, _act(lambda: tutor.send(chat_id, END_MOCK, prompted=True)))
+        listening = bool(end and end.listening)
+        return _view(
+            tutor, _act(lambda: tutor.send(chat_id, END_MOCK, prompted=True, listening=listening))
+        )
 
     return router
 

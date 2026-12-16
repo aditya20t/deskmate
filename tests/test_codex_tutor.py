@@ -192,6 +192,25 @@ async def test_study_tools_work_on_codex(home):
     assert "Why scale?" in (home / "cards.md").read_text()
 
 
+async def test_an_interview_on_codex_says_its_transcript_aloud(home):
+    say = "<say>Why divide q dot k by root d k?</say> Why divide $q \\cdot k$ by $\\sqrt{d_k}$?"
+    script(home, [[{"say": say}]])
+    tutor = make_tutor(home)
+    mock = tutor.create_mock("concept", "attention", 30)
+    try:
+        chat = await finish(tutor, tutor.start_mock(mock.id, "real", listening=True).id)
+    finally:
+        await tutor.close()
+    assert chat.messages[-1]["parts"] == [
+        {
+            "kind": "text",
+            "text": "Why divide $q \\cdot k$ by $\\sqrt{d_k}$?",
+            "spoken": "Why divide q dot k by root d k?",
+            "spokenDone": True,
+        }
+    ]
+
+
 async def test_a_codex_failure_is_explained(home, monkeypatch):
     script(home, [[{"fail": {"message": "", "codexErrorInfo": "unauthorized"}}]])
     tutor = make_tutor(home)

@@ -191,8 +191,9 @@ The first time, it downloads the speech model, about 470 MB, or a 140 MB one on 
 You see your pace in words a minute and how many filler words you used, and so does the interviewer.
 
 Turn on Read the questions aloud, and the interviewer speaks each question as it writes it, in a natural voice from [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) that also runs on your computer.
-Math is read the way a person says it, and code stays on the screen.
-The voice downloads once, about 120 MB; Intel Macs, which Kokoro's runtime doesn't support, use the browser's voice instead.
+While you listen, the interviewer writes each reply twice: for the screen, with its formulas and code, and as it would say it across the table, which is what you hear.
+So $\frac{\partial p_i}{\partial z_j}$ on the screen is "the derivative of p i with respect to z j" out loud, and a code block is described rather than read.
+The voice downloads once, about 120 MB, from Hugging Face or GitHub, whichever is faster; Intel Macs, which Kokoro's runtime doesn't support, use the browser's voice instead.
 
 Turn on Talk hands-free for a conversation: the mic opens when it's your turn, and once you pause, your answer is sent after a short countdown you can stop.
 Speak over the interviewer, and it stops talking and listens, as it would in the room.

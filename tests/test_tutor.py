@@ -3,6 +3,7 @@
 import asyncio
 import json
 import stat
+import time
 from datetime import date, datetime, timedelta
 from typing import Any, ClassVar
 
@@ -579,6 +580,72 @@ async def test_a_mock_interview_runs_on_a_clock_and_ends_with_a_scorecard(home):
         tutor.create_mock("trivia", "", 30)
 
 
+def chunks(*pieces: str) -> list[Any]:
+    """A reply streamed in exactly these pieces."""
+    start = {"type": "content_block_start", "content_block": {"type": "text"}}
+    return [
+        StreamEvent("u", "s", start),
+        *[
+            StreamEvent("u", "s", {"type": "content_block_delta", "delta": {"text": piece}})
+            for piece in pieces
+        ],
+        AssistantMessage([TextBlock("".join(pieces))], "model"),
+    ]
+
+
+async def test_a_listening_candidate_hears_the_interviewers_transcript(home):
+    pieces = (
+        "<sa",
+        "y>Okay. Why divide q dot k by the square root of d",
+        " k?</s",
+        "ay>\n\nOkay. Why divide ",
+        "$q \\cdot k$ by $\\sqrt{d_k}$?",
+    )
+    FakeClaude.scripts = [[*chunks(*pieces), result()], [*stream("Next"), result()]]
+    tutor = make_tutor(home)
+    mock = tutor.create_mock("concept", "attention", 30)
+    chat = await finish(tutor, tutor.start_mock(mock.id, "real", listening=True).id)
+    assert tutor_module.LISTENING in FakeClaude.prompts[0]
+    expected = {
+        "kind": "text",
+        "text": "Okay. Why divide $q \\cdot k$ by $\\sqrt{d_k}$?",
+        "spoken": "Okay. Why divide q dot k by the square root of d k?",
+        "spokenDone": True,
+    }
+    assert chat.messages[-1]["parts"] == [expected]
+    assert saved(home, mock.id)["messages"][-1]["parts"] == [expected]
+    # a turn the candidate doesn't listen to asks for no transcript
+    await finish(tutor, tutor.send(mock.id, "My answer").id)
+    assert tutor_module.LISTENING not in FakeClaude.prompts[1]
+
+
+def test_while_a_reply_streams_no_tag_shows_and_the_transcript_comes_whole_first(home):
+    tutor = make_tutor(home)
+    mock = tutor.create_mock("concept", "attention", 30)
+    reply: dict[str, Any] = {"role": "tutor", "state": "running", "parts": [], "error": ""}
+    turn = tutor_module.Turn(tutor, mock, reply, load_config(home), "claude")
+    part = {"kind": "text", "text": ""}
+    turn.show(part)
+    seen = []
+    for piece in ("<s", "ay>Why q dot k", "?</sa", "y>\n\nWhy ", "$q \\cdot k$?"):
+        turn.write(part, piece)
+        seen.append(dict(part))
+    assert [(s["text"], s.get("spoken"), s.get("spokenDone")) for s in seen] == [
+        ("", None, None),
+        ("", "Why q dot k", False),
+        ("", "Why q dot k?", False),
+        ("Why ", "Why q dot k?", True),
+        ("Why $q \\cdot k$?", "Why q dot k?", True),
+    ]
+
+
+async def test_say_tags_mean_nothing_outside_an_interview(home):
+    FakeClaude.scripts = [[*chunks("Write ", "<say>hi</say>", " in HTML?"), result()]]
+    tutor = make_tutor(home)
+    chat = await finish(tutor, tutor.start("What does say do?").id)
+    assert chat.messages[-1]["parts"] == [{"kind": "text", "text": "Write <say>hi</say> in HTML?"}]
+
+
 TOPICS = ["Scaled attention", "Multi-head attention", "The KV cache"]
 
 
@@ -709,6 +776,33 @@ def test_the_page_sees_progress_while_running_and_results_once_done(home):
         assert bad.status_code == 422
         assert client.post(f"/api/mocks/{ready['id']}/review").status_code == 409
         assert client.post(f"/api/mocks/{mock.id}/review").status_code == 409  # running again
+
+
+def test_the_page_says_which_interview_turns_are_heard(home):
+    FakeClaude.scripts = [[*stream("Q1"), result()], [*stream("Q2"), result()], [result()]]
+    client = TestClient(
+        create_app(home, today=lambda: TODAY),
+        base_url="http://127.0.0.1",
+        headers={"X-Deskmate": "1"},
+    )
+
+    def settled(chat_id: str) -> None:
+        for _ in range(200):
+            if client.get(f"/api/chats/{chat_id}").json()["messages"][-1]["state"] != "running":
+                return
+            time.sleep(0.01)
+        raise AssertionError("the reply never finished")
+
+    with client:
+        mock = client.post("/api/mocks", json={"type": "concept", "minutes": 15}).json()
+        client.post(f"/api/mocks/{mock['id']}/start", json={"listening": True})
+        settled(mock["id"])
+        client.post(f"/api/chats/{mock['id']}/messages", json={"text": "An answer"})
+        settled(mock["id"])
+        client.post(f"/api/mocks/{mock['id']}/end", json={"listening": True})
+        settled(mock["id"])
+    heard = [tutor_module.LISTENING in prompt for prompt in FakeClaude.prompts]
+    assert heard == [True, False, True]
 
 
 async def test_imported_chats_stay_read_only_and_can_be_continued(home):

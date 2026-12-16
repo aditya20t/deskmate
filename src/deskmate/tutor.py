@@ -42,6 +42,7 @@ from . import (
     lookback,
     reviews,
     skills,
+    transcript,
     tutor_tools,
     wrapup,
 )
@@ -69,6 +70,7 @@ _FRAME_SECONDS = 0.05  # group quick updates, so a fast reply does not flood the
 _IDLE_SECONDS = 15 * 60  # how long a chat's connection stays open after a reply
 START_MOCK = "I'm ready. Let's start."
 END_MOCK = "Please end the interview now and give me my scorecard."
+LISTENING = "(The candidate is listening: start your reply with what you say, in <say>...</say>.)"
 
 
 class TutorError(Exception):
@@ -113,6 +115,19 @@ class Turn:
 
     def show(self, part: dict[str, Any]) -> None:
         self.parts.append(part)
+        self.changed()
+
+    def write(self, part: dict[str, Any], text: str, *, whole: bool = False) -> None:
+        """Add ``text`` to a text part as it streams in, or with ``whole``, set all of it. In an
+        interview, a transcript in <say>...</say> moves out of the text into "spoken", for the
+        interviewer's voice to read."""
+        if self.chat.kind != "mock":
+            part["text"] = text if whole else part["text"] + text
+        else:
+            part["raw"] = text if whole else part.get("raw", part["text"]) + text
+            part["text"], spoken, complete = transcript.split(part["raw"], finished=whole)
+            if spoken is not None:
+                part |= {"spoken": spoken, "spokenDone": complete}
         self.changed()
 
     def today(self) -> date:
@@ -163,13 +178,16 @@ class Turn:
         elif event.get("type") == "content_block_delta":
             text = event["delta"].get("text")
             if text and self.parts and self.parts[-1]["kind"] == "text":
-                self.parts[-1]["text"] += text
-                self.changed()
+                self.write(self.parts[-1], text)
 
     def settle(self, text: str) -> None:
-        """Make sure a finished block is shown even if it never streamed."""
-        if not any(part["kind"] == "text" and part["text"] == text for part in self.parts):
-            self.show({"kind": "text", "text": text})
+        """Make sure a finished block is shown in full, even if it never streamed."""
+        written = (part for part in self.parts if part["kind"] == "text")
+        same = next((part for part in written if part.get("raw", part["text"]) == text), None)
+        if same is None:
+            same = {"kind": "text", "text": ""}
+            self.parts.append(same)
+        self.write(same, text, whole=True)
 
     def step(self, tool: str, values: dict[str, Any]) -> None:
         """Show what Buddy looked at, in a word or two.
@@ -429,6 +447,7 @@ class Tutor:
         text: str,
         voice: dict[str, Any] | None = None,
         prompted: bool = False,
+        listening: bool = False,
     ) -> Chat:
         chat = self.chat(chat_id)
         if chat.read_only:
@@ -437,16 +456,17 @@ class Tutor:
             )
         if chat.kind == "mock" and chat.meta.get("state") == "done":
             raise TutorError("This interview is over. Set up a new one to practise again.")
-        return self._send(chat, text, voice, prompted)
+        return self._send(chat, text, voice, prompted, listening=listening)
 
-    def start_mock(self, chat_id: str, style: str) -> Chat:
+    def start_mock(self, chat_id: str, style: str, listening: bool = False) -> Chat:
         """Start an interview that is ready, with the feedback style the learner chose: "real"
-        keeps it to the end, as in the real thing; "coach" gives a line after each question."""
+        keeps it to the end, as in the real thing; "coach" gives a line after each question.
+        ``listening`` says the learner hears the interviewer, so it writes what it says too."""
         chat = self.chat(chat_id)
         if chat.kind != "mock" or chat.meta.get("state") != "ready":
             raise TutorError("This interview has already started.")
         chat.meta["style"] = style
-        return self._send(chat, START_MOCK, None, prompted=True)
+        return self._send(chat, START_MOCK, None, prompted=True, listening=listening)
 
     def review_mock(self, chat_id: str) -> str:
         """The tutor chat that goes over a finished interview: the one started for it before, so
@@ -583,8 +603,10 @@ class Tutor:
         prompted: bool = False,
         *,
         wraps: bool = False,
+        listening: bool = False,
     ) -> Chat:
-        """Send a message. ``wraps`` says it wraps the session up, as /wrap does too."""
+        """Send a message. ``wraps`` says it wraps the session up, as /wrap does too, and
+        ``listening`` that the reply in an interview is read aloud."""
         if chat.id in self._turns:
             raise TutorError("Buddy is still answering. Wait, or press Stop first.")
         config = self._config()
@@ -599,7 +621,7 @@ class Tutor:
         if prompted:
             learner["prompted"] = True
         app = apps.chosen(config)
-        prompt = self._prompt(config, chat, text, voice, app)
+        prompt = self._prompt(config, chat, text, voice, app, listening)
         chat.meta["app"] = app
         reply: dict[str, Any] = {"role": "tutor", "state": "running", "parts": [], "error": ""}
         chat.messages += [learner, reply]
@@ -613,7 +635,13 @@ class Tutor:
         return chat
 
     def _prompt(
-        self, config: Config, chat: Chat, text: str, voice: dict[str, Any] | None, app: str
+        self,
+        config: Config,
+        chat: Chat,
+        text: str,
+        voice: dict[str, Any] | None,
+        app: str,
+        listening: bool = False,
     ) -> str:
         """Build the message: what the tutor needs to know, then what the learner wrote."""
         blocks: list[str] = []
@@ -663,6 +691,8 @@ class Tutor:
                 blocks.append(f"<interview_results>\n{results}\n</interview_results>")
         if chat.kind == "mock":
             blocks.append(_clock(chat))
+            if listening:
+                blocks.append(LISTENING)
         if voice:
             blocks.append(_delivery(voice))
         if not blocks and text.startswith("/"):
@@ -735,8 +765,14 @@ class Tutor:
             await connection.close()
 
     async def _finish(self, turn: Turn) -> None:
+        for part in turn.parts:
+            if "raw" in part:  # an interviewer's reply, written in full: keep it split
+                turn.write(part, part.pop("raw"), whole=True)
+                part.pop("raw")
         turn.reply["parts"] = [
-            part for part in turn.parts if part["kind"] != "text" or part["text"].strip()
+            part
+            for part in turn.parts
+            if part["kind"] != "text" or part["text"].strip() or part.get("spoken")
         ]
         failed = turn.reply["state"] == "failed" and turn.error_kind != "app"
         if failed and await asyncio.to_thread(_signed_out, turn.app):
