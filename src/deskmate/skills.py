@@ -50,6 +50,7 @@ _NAMES_SHOWN = 25  # skill names per state in Buddy's snapshot
 _WEEK = timedelta(days=7)
 _QUOTE = 160
 _RATINGS = {"strong": Rating.Good, "shaky": Rating.Hard, "gap": Rating.Again}
+_CARD_VERDICTS = {"right": "strong", "partly": "shaky", "missed": "gap"}
 _MEMORY = Scheduler(enable_fuzzing=False)
 _SEPARATORS = re.compile(r"(?:[^\w+#]|_)+")
 _lock = threading.Lock()
@@ -415,9 +416,10 @@ def _gather(config: Config, chats: list[Chat], plan: _Plan) -> dict[str, _Skill]
             Evidence(
                 at=at,
                 source="card",
-                verdict="strong" if right else "gap",
+                verdict=_CARD_VERDICTS.get(entry["result"], "gap"),
                 what=f"Card {entry['card']}",
-                said=f"Missed card {entry['card']}",
+                said=f"{'Partly right on' if entry['result'] == 'partly' else 'Missed'} card "
+                f"{entry['card']}",
                 note=f"You answered: {_quote(answer)}" if answer and not right else "",
                 link=None,
             )

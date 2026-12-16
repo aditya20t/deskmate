@@ -378,13 +378,29 @@ async def test_cards_the_tutor_adds_show_in_the_chat_and_can_be_removed(home):
     assert "Added C0001, C0002" in FakeClaude.results[0]["content"][0]["text"]
     deck = (home / "cards.md").read_text()
     assert "### C0001 | nlp | attention" in deck
-    assert "Box: 1 | Due: 2026-12-11" in deck
+    assert "Due: 2026-12-11" in deck
     chat = tutor.remove_card(chat.id, "C0001")
     assert "C0001" not in (home / "cards.md").read_text()
     assert "C0002" in (home / "cards.md").read_text()
     assert saved(home, chat.id)["messages"][-1]["parts"][0]["cards"][0]["removed"] is True
     with pytest.raises(TutorError):
         tutor.remove_card(chat.id, "C0001")
+
+
+async def test_a_card_on_something_not_studied_yet_waits_for_its_plan_item(home):
+    later = {"cards": [CARD | {"after": "p1-k1 attention"}]}
+    unknown = {"cards": [CARD | {"after": "A7"}]}
+    FakeClaude.scripts = [[("tool", "add_cards", later), ("tool", "add_cards", unknown), result()]]
+    tutor = make_tutor(home)
+    chat = await finish(tutor, tutor.start("Card attention for later").id)
+    deck = (home / "cards.md").read_text()
+    assert "Due: after P1-K1" in deck  # the item's own code, however Buddy wrote it
+    assert chat.messages[-1]["parts"][0]["cards"][0]["after"] == "P1-K1"
+    assert FakeClaude.results[1]["is_error"] is True
+    assert 'No plan item or unit is called "A7"' in FakeClaude.results[1]["content"][0]["text"]
+    assert deck.count("###") == 1
+    prompt = study_snapshot(load_config(home), TODAY)
+    assert "Cards waiting for the plan item that teaches them: 1." in prompt
 
 
 async def test_deck_problems_are_explained_to_the_tutor(home):
@@ -802,14 +818,20 @@ def test_misses_are_the_cards_still_missed_most_missed_first(home):
         ("C3", "missed", "12-08", "eigenvalues"),
         ("C3", "undo", "12-08", ""),  # that rating was taken back
         ("C4", "missed", "11-01", ""),
+        ("C5", "partly", "12-09", "half of it"),
+        ("C6", "missed", "12-02", "no"),
+        ("C6", "partly", "12-04", "more of it"),
     )
     config = load_config(home)
     found = reviews.misses(config)
-    assert [(miss["card"], miss["times"], miss["answer"]) for miss in found] == [
-        ("C1", 2, "for numerical reasons"),
-        ("C4", 1, ""),
+    assert [(m["card"], m["result"], m["missed"], m["partly"], m["answer"]) for m in found] == [
+        ("C1", "missed", 2, 0, "for numerical reasons"),
+        ("C6", "partly", 1, 1, "more of it"),
+        ("C4", "missed", 1, 0, ""),
+        ("C5", "partly", 0, 1, "half of it"),
     ]
-    assert [miss["card"] for miss in reviews.misses(config, date(2026, 11, 20))] == ["C1"]
+    since = [miss["card"] for miss in reviews.misses(config, date(2026, 11, 20))]
+    assert since == ["C1", "C6", "C5"]
     (home / ".deskmate" / "reviews.jsonl").unlink()
     assert reviews.misses(config) == []
 

@@ -10,16 +10,16 @@ Deskmate itself has no account, no server to host and no database: everything li
 
 - **Today**: your plan for the day, made with Buddy to fit the time you have, due reviews, and the next item in each plan.
 - **Buddy**: chat to learn, get quizzed or plan. It adds review cards as you go, plans series of lessons, and sets up practice interviews.
-- **Review**: spaced-repetition flashcards, answered by typing or speaking, with an optional check of your answer by Buddy.
+- **Review**: spaced-repetition flashcards, answered by typing or speaking, with an optional check of your answer by Buddy, and fixed on the spot when a card is wrong.
 - **AI interviewer**: timed concept, coding, system design and research interviews that follow up on your answers, ending with a score, how each topic went and what to fix.
 - **Papers**: paste an arXiv or OpenReview link, or a PDF, and Buddy walks you through it with the paper's real figures.
 - **Progress**: a map of your skills across your whole plan, with what to practise next, plus an activity calendar, your review deck, interview scores, and your LeetCode, Codeforces and AtCoder profiles.
 
 | Buddy | Review |
 | --- | --- |
-| ![A chat with Buddy, with math, code and review cards it added](docs/screenshots/tutor.png) | ![A flashcard with the answer checked by Buddy](docs/screenshots/review.png) |
+| ![A chat with Buddy, with math, code and review cards it added](docs/screenshots/tutor.png) | ![A flashcard with the answer checked by Buddy, and when it comes back after each grade](docs/screenshots/review.png) |
 | **Papers** | **Progress** |
-| ![A paper walk-through with one of its figures](docs/screenshots/papers.png) | ![The activity calendar and review deck](docs/screenshots/progress.png) |
+| ![A paper walk-through with one of its figures](docs/screenshots/papers.png) | ![Progress: your streak and reviews, and what to practise next from your skill map](docs/screenshots/progress.png) |
 
 It has a dark theme and works on a phone too.
 
@@ -91,11 +91,27 @@ Cards look like this:
 ### C0001 | math | least squares
 Q: When is AᵀA invertible?
 A: Exactly when A has independent columns.
-Box: 1 | Due: 2026-01-31
+Due: 2026-01-31
 ```
 
-A right answer moves a card up one box and a wrong answer sends it back to box 1.
-The default waits are 1, 3, 7, 16 and 35 days, and a right answer in the last box retires the card.
+The last line says when the card comes back:
+
+- `Due: 2026-01-31` on that day.
+- `Due: after A3` once plan item or unit A3 is done, for a card on something you haven't studied yet.
+  Name the item by its code, such as `C1-K2`, or a unit by the code its heading starts with, such as `A3` for `### A3. Least squares`, or by its title.
+  A unit is done when all its items are ticked.
+- `Due: retired` never.
+
+In Review you say how you did: missed it, partly, or got it.
+If Buddy checked your answer, the button that matches its verdict is marked.
+Each card then comes back just before you would likely forget it, by the [FSRS](https://github.com/open-spaced-repetition/py-fsrs) memory model, and each button shows when that would be.
+A card you missed last time shows the answer you gave then, under the right one.
+
+Press Edit on a card, or E, to fix its topic, question or answer, split it into two cards, retire it or delete it.
+Its schedule stays as it was.
+
+Decks from older versions of Deskmate, with lines like `Box: 2 | Due: 2026-01-31`, still work.
+The first rating in Deskmate rewrites the line, starting the card as remembered for as long as its box used to wait.
 
 ## Buddy
 
@@ -109,8 +125,9 @@ Read-only lanes, the app's own files and anything outside your study folder are 
 
 While you chat, it can act for you:
 
-- Add review cards for what you just learned.
+- Add review cards for what you just learned, or got wrong: a card from a mistake asks so the same confusion comes up again.
   They show in the chat, where you can remove any, and their first review is the next day.
+  A card on something you haven't studied yet waits for the plan item that teaches it.
 - Set up a practice interview, which then waits on Today until you start it.
 - Plan a series of lessons on a topic and, once you approve, save it to your lessons file.
   Today shows the next lesson, and Buddy ticks each one off as you finish it.
@@ -164,7 +181,8 @@ It asks one question at a time and follows up the way a good interviewer does: d
 Say you don't know, and it asks an easier version to find what you do know, then moves on.
 Ask for a hint, and you get a small one, which counts in the result.
 
-At the end you get a score out of 10, how each topic went, what went well, what to fix, and review cards for the gaps.
+At the end you get a score out of 10, how each topic went, what went well, what to fix, and review cards for the gaps, built on what you actually said.
+The cards show on the report, where you can remove any.
 Go over it with Buddy, which takes your gaps one at a time, and when you plan a day, Buddy knows which topics were weak.
 
 Answer by voice or by typing.

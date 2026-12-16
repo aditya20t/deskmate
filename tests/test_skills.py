@@ -177,6 +177,8 @@ def test_the_state_follows_the_latest_checks_and_fades_with_time(home):
         (["right", "missed"], "shaky", "Missed card C1 today."),
         (["missed", "missed"], "gap", "Missed card C1 today."),
         (["missed", "right", "right"], "solid", "Right in 2 of 3 checks, the last today."),
+        (["partly"], "shaky", "Partly right on card C1 today."),
+        (["right", "partly"], "shaky", "Partly right on card C1 today."),
     ],
 )
 def test_one_check_after_a_miss_or_a_miss_after_right_answers_is_shaky(home, results, state, why):

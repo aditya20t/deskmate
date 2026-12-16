@@ -6,6 +6,7 @@ import {
   type ChatMessage,
   type Delivery,
   type FeedbackStyle,
+  type ReplyPart,
   type Scorecard,
   type SpeechStatus,
   type TutorReply,
@@ -15,7 +16,7 @@ import { Microphone } from "./microphone";
 import { sentences, Speaker } from "./speaker";
 import { DeleteButton, isRunning, lastTutorText, Messages, useChat } from "./Conversation";
 import { mockName } from "./mockTypes";
-import { ScorecardView } from "./Parts";
+import { Cards, ScorecardView } from "./Parts";
 import { Rich } from "./Rich";
 import { Link, navigate } from "./router";
 
@@ -275,7 +276,7 @@ function Stage({ chat, error, running, sending, send, stop, end, settings }: Sta
             }}
           >
             <Messages
-              messages={chat.messages}
+              messages={without(chat.messages, ["cards"])}
               actions={{ answer: async () => undefined, removeCard: async () => undefined }}
             />
           </aside>
@@ -366,6 +367,12 @@ interface ReportProps {
 function Report({ chat, error, act, remove }: ReportProps) {
   const [opening, setOpening] = useState(false);
   const card = scorecard(chat.messages);
+  // The cards the interviewer added for the gaps it found.
+  const added = chat.messages.flatMap((message) =>
+    message.role === "tutor"
+      ? message.parts.flatMap((part) => (part.kind === "cards" ? part.cards : []))
+      : [],
+  );
   const review = async () => {
     setOpening(true);
     await act(async () => {
@@ -388,6 +395,15 @@ function Report({ chat, error, act, remove }: ReportProps) {
       ) : (
         <p className="panel empty-report">This interview ended without a scorecard.</p>
       )}
+      {added.length > 0 && (
+        <Cards
+          cards={added}
+          open
+          remove={async (id) => {
+            await act(() => api.removeCard(chat.id, id));
+          }}
+        />
+      )}
       {error && (
         <p className="inline-problem" role="alert">
           {error}
@@ -405,7 +421,7 @@ function Report({ chat, error, act, remove }: ReportProps) {
       <details className="transcript-fold">
         <summary>Transcript</summary>
         <Messages
-          messages={withoutScorecard(chat.messages)}
+          messages={without(chat.messages, ["scorecard", "cards"])}
           actions={{ answer: async () => undefined, removeCard: async () => undefined }}
         />
       </details>
@@ -413,11 +429,11 @@ function Report({ chat, error, act, remove }: ReportProps) {
   );
 }
 
-/** The messages without the scorecard, which the report shows above them. */
-function withoutScorecard(messages: ChatMessage[]): ChatMessage[] {
+/** The messages without the parts the report shows above them: the scorecard and the cards. */
+function without(messages: ChatMessage[], kinds: ReplyPart["kind"][]): ChatMessage[] {
   return messages.map((message) =>
     message.role === "tutor"
-      ? { ...message, parts: message.parts.filter((part) => part.kind !== "scorecard") }
+      ? { ...message, parts: message.parts.filter((part) => !kinds.includes(part.kind)) }
       : message,
   );
 }

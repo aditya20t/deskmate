@@ -77,6 +77,8 @@ export interface TodayData {
   reviews: {
     due: number;
     total: number;
+    /** Cards waiting for the plan item that teaches them. */
+    waiting: number;
     oldestDays: number;
     nextDue: string | null;
     problems: string[];
@@ -140,6 +142,9 @@ export interface CheckIn {
   plan: DayPlan | null;
 }
 
+/** How the learner did on a card: missed it, got part of it, or got it. */
+export type Grade = "missed" | "partly" | "right";
+
 export interface ReviewCard {
   id: string;
   track: string;
@@ -147,14 +152,35 @@ export interface ReviewCard {
   question: string;
   answer: string;
   schedule: string;
-  ifMissed: number;
-  ifRight: number | null;
+  /** Changes whenever the card does, so an edit can't overwrite a newer one. */
+  version: string;
+  /** Days until the card comes back after each grade. */
+  waits: Record<Grade, number>;
+  /** What was answered the last time, when it wasn't right. */
+  lastTime: { result: Exclude<Grade, "right">; answer: string; date: string } | null;
+}
+
+export interface WaitingFor {
+  name: string;
+  cards: number;
+  done: number;
+  total: number;
+  inPlan: boolean;
 }
 
 export interface ReviewData {
   cards: ReviewCard[];
   due: number;
   nextDue: string | null;
+  waiting: WaitingFor[];
+}
+
+export interface CardEdit {
+  topic: string;
+  question: string;
+  answer: string;
+  /** A second question and answer, which become a new card after this one. */
+  split?: { question: string; answer: string };
 }
 
 export interface Verdict {
@@ -184,6 +210,8 @@ export interface AddedCard {
   topic: string;
   question: string;
   answer: string;
+  /** The plan item it waits for, or "". */
+  after?: string;
   removed: boolean;
 }
 
@@ -423,16 +451,19 @@ export interface SkillMap {
   skills: Skill[];
 }
 
+export type Strength = "new" | "week" | "month" | "longer" | "waiting" | "retired";
+
 export interface ProgressData {
   today: string;
   days: ActivityDay[];
   logs: string[];
   reviews: {
     cards: number;
-    boxes: { box: string; count: number }[];
+    /** Cards by how long they are likely remembered. */
+    strength: { key: Strength; count: number }[];
     due: number;
     right30: number;
-    missed30: number;
+    rated30: number;
   };
   mocks: { id: string; title: string; type: MockType; date: string; score: number | null }[];
 }
@@ -528,12 +559,22 @@ export const api = {
   accounts: () => request<TutorApps>("/api/accounts"),
   /** Run the tutor on this app from the next message on. */
   chooseTutor: (app: TutorApp) => request<{ tutor: TutorApp }>("/api/tutor-app", { app }),
-  rate: (card: ReviewCard, correct: boolean, answer: string) =>
+  rate: (card: ReviewCard, grade: Grade, answer: string) =>
     request(`/api/review/${encodeURIComponent(card.id)}`, {
       seen: card.schedule,
-      correct,
+      grade,
       answer,
     }),
+  editCard: (card: ReviewCard, edit: CardEdit) =>
+    request<{ cards: ReviewCard[] }>(
+      `/api/cards/${encodeURIComponent(card.id)}`,
+      { version: card.version, ...edit },
+      "PUT",
+    ),
+  retireCard: (card: ReviewCard) =>
+    request(`/api/cards/${encodeURIComponent(card.id)}/retire`, { version: card.version }),
+  deleteCard: (card: ReviewCard) =>
+    request(`/api/cards/${encodeURIComponent(card.id)}/delete`, { version: card.version }),
   check: (card: ReviewCard, answer: string) =>
     request<Verdict>(`/api/review/${encodeURIComponent(card.id)}/check`, { answer }),
   undo: () => request<{ card: string }>("/api/review/undo", {}),

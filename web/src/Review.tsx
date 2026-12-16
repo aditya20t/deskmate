@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, errorText, type ReviewCard, type ReviewData, type Verdict } from "./api";
-import { inDays, shortDay } from "./dates";
+import {
+  api,
+  errorText,
+  type Grade,
+  type ReviewCard,
+  type ReviewData,
+  type Verdict,
+  type WaitingFor,
+} from "./api";
+import { count, inDays, shortDay } from "./dates";
+import { CardEditor } from "./CardEditor";
 import { CardText } from "./CardText";
 import { Mic } from "./Mic";
 import { Problem } from "./Problem";
@@ -8,8 +17,16 @@ import { Link, navigate } from "./router";
 
 export function Review() {
   const [data, setData] = useState<ReviewData | null>(null);
-  const [results, setResults] = useState<boolean[]>([]);
+  const [results, setResults] = useState<Grade[]>([]);
   const [shown, setShown] = useState(false);
+  const [editing, showEditor] = useState(false);
+  // The key handler reads this, since it learns of a new state only after the screen shows it.
+  const editingNow = useRef(false);
+  const setEditing = useCallback((on: boolean) => {
+    editingNow.current = on;
+    showEditor(on);
+  }, []);
+  const [notice, setNotice] = useState("");
   const [answer, setAnswer] = useState("");
   const [live, setLive] = useState<string | null>(null); // the answer as it is spoken
   const [verdict, setVerdict] = useState<Verdict | "checking" | null>(null);
@@ -24,11 +41,13 @@ export function Review() {
       setData(next);
       setResults([]);
       setShown(false);
+      setEditing(false);
+      setNotice("");
       setError("");
     } catch (problem) {
       setError(errorText(problem));
     }
-  }, []);
+  }, [setEditing]);
 
   useEffect(() => {
     document.title = "Review - Deskmate";
@@ -62,16 +81,33 @@ export function Review() {
   }, []);
 
   const rate = useCallback(
-    (correct: boolean) => {
+    (grade: Grade) => {
       if (!card) return;
       void save(async () => {
-        await api.rate(card, correct, answer.trim());
-        setResults((before) => [...before, correct]);
+        await api.rate(card, grade, answer.trim());
+        setResults((before) => [...before, grade]);
         setShown(false);
+        setNotice("");
       });
     },
     [card, save, answer],
   );
+
+  /** Put ``cards`` where the card being reviewed is: itself as edited, or nothing once it is
+   * retired or deleted. A card split from it comes right after it. */
+  const replace = (cards: ReviewCard[]) => {
+    const index = results.length;
+    setData(
+      (before) =>
+        before && {
+          ...before,
+          cards: [...before.cards.slice(0, index), ...cards, ...before.cards.slice(index + 1)],
+          due: before.due + cards.length - 1,
+        },
+    );
+    setEditing(false);
+    cardRef.current?.focus({ preventScroll: true });
+  };
 
   const check = async () => {
     if (!card || !answer.trim()) return;
@@ -95,6 +131,7 @@ export function Review() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (editingNow.current) return; // the editor has its own keys
       const typing = event.target instanceof Element && event.target.closest("textarea, input");
       if (typing) {
         // In the answer box, Cmd or Ctrl and Enter shows the answer; other keys are typing.
@@ -109,10 +146,11 @@ export function Review() {
       if ((event.key === " " || event.key === "Enter") && !onControl && card && !shown) {
         event.preventDefault();
         setShown(true);
-      } else if (shown && event.key === "1") {
-        rate(false);
-      } else if (shown && event.key === "2") {
-        rate(true);
+      } else if (shown && GRADES.some((each) => each.key === event.key)) {
+        rate(GRADES.find((each) => each.key === event.key)?.grade ?? "right");
+      } else if (event.key.toLowerCase() === "e" && card) {
+        event.preventDefault();
+        setEditing(true);
       } else if (event.key.toLowerCase() === "z" && results.length > 0) {
         undo();
       }
@@ -121,7 +159,7 @@ export function Review() {
     return () => {
       window.removeEventListener("keydown", onKey);
     };
-  }, [card, shown, results.length, rate, undo]);
+  }, [card, shown, results.length, rate, undo, setEditing]);
 
   if (!data) {
     return error ? <Problem message={error} retry={load} /> : <p className="loading">Loading</p>;
@@ -153,68 +191,126 @@ export function Review() {
         </div>
       </div>
       {error && <Problem message={error} retry={load} action="Reload cards" />}
-      <article className="panel flashcard" ref={cardRef} tabIndex={-1} aria-label="Question">
-        <p className="lane-name">
-          {card.track}
-          <span>{card.topic}</span>
+      {notice && (
+        <p className="review-notice" role="status">
+          {notice}
         </p>
-        <div className="question">
-          <CardText text={card.question} />
-        </div>
-        {shown ? (
-          answer.trim() && (
-            <div className="your-answer">
-              <p className="answer-label">Your answer</p>
-              <p className="your-answer-text">{answer.trim()}</p>
-            </div>
-          )
+      )}
+      <article className="panel flashcard" ref={cardRef} tabIndex={-1} aria-label="Question">
+        {editing ? (
+          <CardEditor
+            key={card.id}
+            card={card}
+            saved={(cards) => {
+              replace(cards);
+              setNotice(
+                cards.length > 1
+                  ? `Saved, and split into ${cards.map((each) => each.id).join(" and ")}.`
+                  : "",
+              );
+            }}
+            gone={(how) => {
+              replace([]);
+              setShown(false);
+              setNotice(`${card.id} ${how === "retired" ? "is retired" : "is deleted"}.`);
+            }}
+            cancel={() => {
+              setEditing(false);
+              cardRef.current?.focus({ preventScroll: true });
+            }}
+          />
         ) : (
-          <div className="answer-box">
-            <label htmlFor="answer">Your answer</label>
-            <div className="answer-row">
-              <textarea
-                id="answer"
-                rows={3}
-                value={live === null ? answer : [answer.trim(), live].filter(Boolean).join(" ")}
-                readOnly={live !== null}
-                placeholder="Type it, or press Speak and say it as you would in an interview"
-                onChange={(event) => {
-                  setAnswer(event.target.value);
+          <>
+            <div className="card-head">
+              <p className="lane-name">
+                {card.track}
+                <span>{card.topic}</span>
+              </p>
+              <button
+                type="button"
+                className="quiet"
+                onClick={() => {
+                  setEditing(true);
                 }}
-              />
-              <Mic
-                label
-                hint={card.question}
-                onHearing={(hearing) => {
-                  setLive(hearing && hearing.text);
-                }}
-                onText={(transcript) => {
-                  setAnswer((before) => [before.trim(), transcript.text].filter(Boolean).join(" "));
-                  setError("");
-                }}
-                onError={setError}
-              />
+              >
+                Edit <kbd>E</kbd>
+              </button>
             </div>
-          </div>
+            <div className="question">
+              <CardText text={card.question} />
+            </div>
+            {shown ? (
+              answer.trim() && (
+                <div className="your-answer">
+                  <p className="answer-label">Your answer</p>
+                  <p className="your-answer-text">{answer.trim()}</p>
+                </div>
+              )
+            ) : (
+              <div className="answer-box">
+                <label htmlFor="answer">Your answer</label>
+                <div className="answer-row">
+                  <textarea
+                    id="answer"
+                    rows={3}
+                    value={live === null ? answer : [answer.trim(), live].filter(Boolean).join(" ")}
+                    readOnly={live !== null}
+                    placeholder="Type it, or press Speak and say it as you would in an interview"
+                    onChange={(event) => {
+                      setAnswer(event.target.value);
+                    }}
+                  />
+                  <Mic
+                    label
+                    hint={card.question}
+                    onHearing={(hearing) => {
+                      setLive(hearing && hearing.text);
+                    }}
+                    onText={(transcript) => {
+                      setAnswer((before) =>
+                        [before.trim(), transcript.text].filter(Boolean).join(" "),
+                      );
+                      setError("");
+                    }}
+                    onError={setError}
+                  />
+                </div>
+              </div>
+            )}
+            <div aria-live="polite">
+              {shown && (
+                <div className="answer">
+                  <p className="answer-label">Answer</p>
+                  <CardText text={card.answer} />
+                </div>
+              )}
+              {shown && card.lastTime && (
+                <div className="last-time">
+                  <p className="answer-label">
+                    Last time, {shortDay(card.lastTime.date)}:{" "}
+                    {card.lastTime.result === "partly" ? "partly right" : "missed"}
+                  </p>
+                  <p className="your-answer-text">{card.lastTime.answer}</p>
+                </div>
+              )}
+              {verdict === "checking" && <p className="step thinking">Checking your answer</p>}
+              {verdict && verdict !== "checking" && (
+                <p className="verdict" data-verdict={verdict.verdict}>
+                  <strong>{VERDICTS[verdict.verdict]}</strong> {verdict.feedback}
+                </p>
+              )}
+            </div>
+          </>
         )}
-        <div aria-live="polite">
-          {shown && (
-            <div className="answer">
-              <p className="answer-label">Answer</p>
-              <CardText text={card.answer} />
-            </div>
-          )}
-          {verdict === "checking" && <p className="step thinking">Checking your answer</p>}
-          {verdict && verdict !== "checking" && (
-            <p className="verdict" data-verdict={verdict.verdict}>
-              <strong>{VERDICTS[verdict.verdict]}</strong> {verdict.feedback}
-            </p>
-          )}
-        </div>
       </article>
-      {shown ? (
+      {editing ? null : shown ? (
         <>
-          <RatingButtons card={card} disabled={saving} rate={rate} />
+          <RatingButtons
+            card={card}
+            suggested={verdict && verdict !== "checking" ? SUGGESTED[verdict.verdict] : null}
+            disabled={saving}
+            rate={rate}
+          />
           {answer.trim() && verdict === null && (
             <button type="button" className="quiet check" onClick={() => void check()}>
               Check my answer with Buddy
@@ -250,56 +346,60 @@ const MOD = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘" : "Ctrl";
 
 const VERDICTS = { right: "Right.", partly: "Partly right.", wrong: "Not quite." } as const;
 
+/** The grade that goes with Buddy's check of an answer. */
+const SUGGESTED: Record<Verdict["verdict"], Grade> = {
+  wrong: "missed",
+  partly: "partly",
+  right: "right",
+};
+
+const GRADES: { grade: Grade; label: string; key: string }[] = [
+  { grade: "missed", label: "Missed it", key: "1" },
+  { grade: "partly", label: "Partly", key: "2" },
+  { grade: "right", label: "Got it", key: "3" },
+];
+
 interface RatingButtonsProps {
   card: ReviewCard;
+  /** The grade Buddy's check points to, if the answer was checked. */
+  suggested: Grade | null;
   disabled: boolean;
-  rate: (correct: boolean) => void;
+  rate: (grade: Grade) => void;
 }
 
-function RatingButtons({ card, disabled, rate }: RatingButtonsProps) {
+function RatingButtons({ card, suggested, disabled, rate }: RatingButtonsProps) {
   return (
-    <div className="ratings">
-      <button
-        type="button"
-        className="missed"
-        disabled={disabled}
-        onClick={() => {
-          rate(false);
-        }}
-      >
-        <span>
-          Missed it <kbd>1</kbd>
-        </span>
-        <small>Back {inDays(card.ifMissed)}</small>
-      </button>
-      <button
-        type="button"
-        className="right"
-        disabled={disabled}
-        onClick={() => {
-          rate(true);
-        }}
-      >
-        <span>
-          Got it <kbd>2</kbd>
-        </span>
-        <small>
-          {card.ifRight === null ? "Retires this card" : `Back ${inDays(card.ifRight)}`}
-        </small>
-      </button>
+    <div className="ratings" role="group" aria-label="How did you do?">
+      {GRADES.map(({ grade, label, key }) => (
+        <button
+          key={grade}
+          type="button"
+          className={grade}
+          data-suggested={suggested === grade || undefined}
+          disabled={disabled}
+          onClick={() => {
+            rate(grade);
+          }}
+        >
+          <span>
+            {label} <kbd>{key}</kbd>
+          </span>
+          <small>Back {inDays(card.waits[grade])}</small>
+        </button>
+      ))}
     </div>
   );
 }
 
 interface FinishedProps {
   data: ReviewData;
-  results: boolean[];
+  results: Grade[];
   more: () => Promise<void>;
 }
 
 function Finished({ data, results, more }: FinishedProps) {
-  const right = results.filter(Boolean).length;
-  const missed = data.cards.filter((_, index) => results[index] === false);
+  const tally = (grade: Grade) => results.filter((result) => result === grade).length;
+  const missed = data.cards.filter((_, index) => (results[index] ?? "right") !== "right");
   const left = data.due - results.length;
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState("");
@@ -323,8 +423,17 @@ function Finished({ data, results, more }: FinishedProps) {
     <div className="panel finished">
       <h1>{results.length > 0 ? "Review done" : "Nothing to review"}</h1>
       <p>
-        {results.length > 0 ? `${right} right, ${missed.length} missed.` : nextCard(data.nextDue)}
+        {results.length > 0
+          ? `${[
+              `${tally("right")} right`,
+              tally("partly") > 0 && `${tally("partly")} partly right`,
+              `${tally("missed")} missed`,
+            ]
+              .filter(Boolean)
+              .join(", ")}.`
+          : nextCard(data.nextDue)}
       </p>
+      {data.waiting.length > 0 && <p>{waitingText(data.waiting)}</p>}
       {error && (
         <p className="inline-problem" role="alert">
           {error}
@@ -360,6 +469,19 @@ function goOverMessage(cards: ReviewCard[]): string {
     topics.length > 1 ? `${topics.slice(0, -1).join(", ")} and ${topics.at(-1) ?? ""}` : topics[0];
   const count = cards.length === 1 ? "the card" : `the ${String(cards.length)} cards`;
   return `Let's go over ${count} I just missed: ${list ?? ""}.`;
+}
+
+/** What the cards that wait for their plan item wait for. */
+function waitingText(waiting: WaitingFor[]): string {
+  const cards = waiting.reduce((sum, each) => sum + each.cards, 0);
+  const names = waiting.map((each) => {
+    if (!each.inPlan) return `${each.name} (not in your plans)`;
+    return each.total > 1 ? `${each.name} (${each.done} of ${each.total} done)` : each.name;
+  });
+  const list =
+    names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}` : names[0];
+  const verb = cards === 1 ? "waits" : "wait";
+  return `${count(cards, "card")} ${verb} until you study ${list ?? ""}.`;
 }
 
 function nextCard(nextDue: string | null): string {

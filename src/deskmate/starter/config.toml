@@ -4,8 +4,6 @@
 [deck]
 file = "cards.md"
 session_limit = 10
-# Days until the next review for each box. A wrong answer goes back to box 1.
-intervals = [1, 3, 7, 16, 35]
 
 # One entry per thing you are studying. "file" is any Markdown file with "- [ ]" items.
 # Optional: section (only read under that heading), resources (JSON with links per item ID),

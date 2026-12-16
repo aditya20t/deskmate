@@ -195,7 +195,7 @@ export function ScorecardView({ card, results }: { card: Scorecard; results?: To
           <ul>
             {results.map((result) => (
               <li key={result.topic} data-verdict={result.verdict}>
-                <span className="verdict">{VERDICTS[result.verdict]}</span>
+                <span className="topic-verdict">{VERDICTS[result.verdict]}</span>
                 <div>
                   <p className="topic-name">{result.topic}</p>
                   <Rich text={result.note} />
@@ -275,16 +275,24 @@ function authors(names: string[]): string {
   return names.length > 2 ? `${names[0] ?? ""} and others` : names.join(" and ");
 }
 
-function Cards({ cards, remove }: { cards: AddedCard[]; remove: PartActions["removeCard"] }) {
-  const kept = cards.filter((card) => !card.removed).length;
+interface CardsProps {
+  cards: AddedCard[];
+  remove: PartActions["removeCard"];
+  /** Shown open, as on an interview's report. */
+  open?: boolean;
+}
+
+/** Review cards Buddy or the interviewer added, each with a button to take it back out. */
+export function Cards({ cards, remove, open }: CardsProps) {
+  const kept = cards.filter((card) => !card.removed);
   return (
-    <details className="added-cards">
+    <details className="added-cards" open={open}>
       <summary>
-        {kept === 0
+        {kept.length === 0
           ? cards.length === 1
             ? "Review card removed"
             : "Review cards removed"
-          : `Added ${kept === 1 ? "a review card" : `${kept} review cards`}, first review tomorrow`}
+          : `Added ${kept.length === 1 ? "a review card" : `${kept.length} review cards`}, ${firstReview(kept)}`}
       </summary>
       <ul>
         {cards.map((card) => (
@@ -294,6 +302,9 @@ function Cards({ cards, remove }: { cards: AddedCard[]; remove: PartActions["rem
                 {card.track}
                 <span>{card.topic}</span>
               </p>
+              {card.after && cards.length > 1 && (
+                <p className="added-wait">Waits until you study {card.after}</p>
+              )}
               <div className="added-question">
                 <Rich text={card.question} />
               </div>
@@ -313,6 +324,17 @@ function Cards({ cards, remove }: { cards: AddedCard[]; remove: PartActions["rem
       </ul>
     </details>
   );
+}
+
+/** When the cards first come up: tomorrow, or once their plan item is studied. */
+function firstReview(cards: AddedCard[]): string {
+  const after = [...new Set(cards.map((card) => card.after ?? "").filter(Boolean))];
+  if (after.length === 0) return "first review tomorrow";
+  const names =
+    after.length > 1 ? `${after.slice(0, -1).join(", ")} and ${after.at(-1) ?? ""}` : after[0];
+  const waiting = cards.filter((card) => card.after).length;
+  if (waiting === cards.length) return `waiting until you study ${names ?? ""}`;
+  return `first review tomorrow, or once you study ${names ?? ""}`;
 }
 
 type ChangePart = Extract<ReplyPart, { kind: "change" }>;

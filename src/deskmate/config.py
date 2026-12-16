@@ -17,7 +17,6 @@ import tomlkit
 from tomlkit.exceptions import TOMLKitError
 from tomlkit.items import Comment, InlineTable, Null, Table
 
-from .cards import DEFAULT_INTERVALS
 from .files import write_text
 
 APP_FOLDER = ".deskmate"
@@ -36,7 +35,6 @@ class ConfigError(Exception):
 class DeckConfig:
     path: Path
     session_limit: int
-    intervals: tuple[int, ...]
 
 
 @dataclass(frozen=True)
@@ -167,7 +165,6 @@ def load_config(folder: Path) -> Config:
         deck=DeckConfig(
             path=_path(_text(deck, "file", "[deck]"), folder),
             session_limit=_session_limit(deck),
-            intervals=_intervals(deck),
         ),
         lanes=lanes,
         phases=tuple(_phase(entry) for entry in _tables(data, "phases")),
@@ -219,18 +216,6 @@ def _session_limit(deck: dict[str, Any]) -> int:
     if not isinstance(value, int) or isinstance(value, bool) or value < 1:
         raise ConfigError("[deck] session_limit must be a whole number above 0.")
     return value
-
-
-def _intervals(deck: dict[str, Any]) -> tuple[int, ...]:
-    value = deck.get("intervals", list(DEFAULT_INTERVALS))
-    valid = (
-        isinstance(value, list)
-        and value
-        and all(isinstance(days, int) and not isinstance(days, bool) and days > 0 for days in value)
-    )
-    if not valid:
-        raise ConfigError("[deck] intervals must be a list of days, such as [1, 3, 7, 16, 35].")
-    return tuple(value)
 
 
 def _tutor(data: dict[str, Any], folder: Path) -> TutorConfig:

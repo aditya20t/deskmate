@@ -3,16 +3,16 @@
 from __future__ import annotations
 
 import re
-from collections import Counter, defaultdict
+from collections import Counter
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
 from . import reviews
-from .cards import parse_deck
 from .chats import Chat, ChatStore
 from .config import Config
 from .files import StudyFileError, read_text
+from .review_views import deck_strength
 
 WEEKS = 26
 _DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")
@@ -30,10 +30,10 @@ def progress(config: Config, today: date) -> dict[str, Any]:
         "today": today.isoformat(),
         "days": [{"date": day, **counts} for day, counts in days.items()],
         "logs": logs,
-        "reviews": _deck(config, today)
+        "reviews": deck_strength(config, today)
         | {
             "right30": sum(entry["right"] for entry in recent),
-            "missed30": sum(not entry["right"] for entry in recent),
+            "rated30": len(recent),
         },
         "mocks": _mocks(chats),
     }
@@ -77,22 +77,6 @@ def ratings_kept(config: Config) -> list[dict[str, Any]]:
         {"day": entry["at"][:10], "right": entry["result"] == "right"}
         for entry in reviews.ratings(config)
     ]
-
-
-def _deck(config: Config, today: date) -> dict[str, Any]:
-    try:
-        deck = parse_deck(read_text(config.deck.path))
-    except StudyFileError:
-        return {"cards": 0, "boxes": [], "due": 0}
-    boxes: dict[str, int] = defaultdict(int)
-    for card in deck.cards:
-        boxes[str(card.box) if card.box else "retired"] += 1
-    order = [str(n) for n in range(1, len(config.deck.intervals) + 1)] + ["retired"]
-    return {
-        "cards": len(deck.cards),
-        "boxes": [{"box": box, "count": boxes[box]} for box in order],
-        "due": len(deck.due(today)),
-    }
 
 
 def _mocks(chats: list[Chat]) -> list[dict[str, Any]]:
