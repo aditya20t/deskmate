@@ -29,6 +29,7 @@ from . import (
     profiles,
     reviews,
     skills,
+    speech,
     voice,
     wrapup,
 )
@@ -57,7 +58,7 @@ CLIENT_HEADER = "x-deskmate"
 _EVENT_SECONDS = 1.5
 # Today asks the coding sites again when the learner comes back to it, at most this often.
 _SOLVED_CHECK_AGE = timedelta(seconds=30)
-_MAX_AUDIO = 25 * 1024 * 1024
+_MAX_PIECE = 1024 * 1024  # of a spoken answer: half a minute of audio
 
 
 class Rating(BaseModel):
@@ -74,6 +75,10 @@ class Check(BaseModel):
 
 class TutorChoice(BaseModel):
     app: apps.App
+
+
+class Words(BaseModel):
+    text: Annotated[str, StringConstraints(min_length=1, max_length=20_000)]
 
 
 class Completion(BaseModel):
@@ -380,15 +385,55 @@ def create_app(folder: Path, today: Callable[[], date] = date.today) -> FastAPI:
             threading.Thread(target=_warm_up, name="voice-warm-up", daemon=True).start()
         return status
 
-    @app.post("/api/voice")
-    async def transcribe(request: Request, hint: str = "") -> dict[str, Any]:
+    @app.post("/api/voice/live")
+    def start_answer(hint: str = "") -> dict[str, str]:
+        """Begin a spoken answer, written down while it is spoken. ``hint`` is the question."""
+        return {"id": voice.start(hint)}
+
+    @app.post("/api/voice/live/{key}")
+    async def add_audio(key: str, request: Request) -> dict[str, Any]:
+        """The next piece of the answer, as 16 kHz mono 16-bit samples, and what it says so far."""
         audio = await request.body()
-        if len(audio) > _MAX_AUDIO:
-            raise HTTPException(413, "That recording is too long. Answer in shorter parts.")
+        if len(audio) > _MAX_PIECE:
+            raise HTTPException(413, "Send the recording in smaller pieces.")
         try:
-            return await asyncio.to_thread(voice.transcribe, audio, hint)
+            return await asyncio.to_thread(voice.answer(key).add, audio)
         except voice.VoiceError as exc:
             raise HTTPException(422, str(exc)) from None
+
+    @app.post("/api/voice/live/{key}/finish")
+    async def finish_answer(key: str) -> dict[str, Any]:
+        """The whole answer written down, with how it was delivered."""
+        try:
+            return await asyncio.to_thread(voice.finish, key)
+        except voice.VoiceError as exc:
+            raise HTTPException(422, str(exc)) from None
+
+    @app.delete("/api/voice/live/{key}")
+    def drop_answer(key: str) -> dict[str, bool]:
+        voice.drop(key)
+        return {"ok": True}
+
+    @app.get("/api/speech")
+    def speech_status() -> dict[str, Any]:
+        """Whether the interviewer's voice is ready, downloading, missing or can't run here."""
+        status = speech.status()
+        if status["state"] == "ready":
+            threading.Thread(target=_warm_speech, name="speech-warm-up", daemon=True).start()
+        return status
+
+    @app.post("/api/speech/download")
+    def download_speech() -> dict[str, Any]:
+        return speech.download()
+
+    @app.post("/api/speech")
+    async def speak(words: Words) -> Response:
+        """The interviewer's words, spoken."""
+        try:
+            audio = await asyncio.to_thread(speech.say, words.text)
+        except speech.SpeechError as exc:
+            raise HTTPException(409, str(exc)) from None
+        return Response(audio, media_type="audio/wav")
 
     app.include_router(tutor_router(tutor, streams))
     app.include_router(paper_router(config, tutor))
@@ -420,6 +465,11 @@ def _build() -> str:
 def _warm_up() -> None:
     with suppress(voice.VoiceError):  # reported when the learner records an answer
         voice.warm_up()
+
+
+def _warm_speech() -> None:
+    with suppress(speech.SpeechError):  # reported when a question is read aloud
+        speech.warm_up()
 
 
 def _signature(config: Config, day: date) -> str:

@@ -1,6 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import type { Delivery } from "./api";
-import { Mic } from "./Mic";
+import type { Delivery, Hearing } from "./api";
+import { type HandsFree, Mic, type MicHandle } from "./Mic";
+
+/** Seconds of quiet before a hands-free answer starts counting down to being sent. */
+const QUIET_BEFORE_SENDING = 1.5;
+/** Seconds the countdown runs; speaking again keeps the answer going. */
+const COUNTDOWN = 2;
 
 interface ComposerProps {
   error: string;
@@ -17,6 +22,8 @@ interface ComposerProps {
   hint?: string;
   /** Buttons for the chat as a whole, kept in reach above the message box. */
   actions?: React.ReactNode;
+  /** Answer without touching anything: listen on the learner's turn, send after a pause. */
+  handsFree?: HandsFree | null;
 }
 
 export function Composer(props: ComposerProps) {
@@ -24,26 +31,73 @@ export function Composer(props: ComposerProps) {
   const [text, setText] = useState("");
   const [voice, setVoice] = useState<Delivery | undefined>();
   const [micError, setMicError] = useState("");
+  const [hearing, setHearing] = useState<Hearing | null>(null); // the answer as it is spoken
+  const [sendWhenFree, setSendWhenFree] = useState(false); // spoken hands-free over a reply
+  const [waiting, setWaiting] = useState(false); // asked hands-free not to send this one yet
+  const [countdown, setCountdown] = useState<number | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
+  const mic = useRef<MicHandle>(null);
+  const live = hearing === null ? null : hearing.text;
 
   useEffect(() => {
     // Phones open the keyboard on focus, which would cover the conversation.
     if (window.matchMedia("(hover: hover)").matches) box.current?.focus({ preventScroll: true });
   }, []);
 
+  const shownText = live === null ? text : joined(text, live);
   useLayoutEffect(() => {
     if (!box.current) return;
     box.current.style.height = "auto";
     box.current.style.height = `${box.current.scrollHeight + 2}px`;
-  }, [text]);
+  }, [shownText]);
 
-  const ready = text.trim() !== "" && !running && !disabled;
+  // While speaking, the answer is sent with Done, or by itself when answering hands-free.
+  const ready = text.trim() !== "" && !running && !disabled && live === null;
   const submit = () => {
     if (!ready) return;
     void send(text.trim(), voice);
     setText("");
     setVoice(undefined);
   };
+
+  useEffect(() => {
+    if (sendWhenFree && !running && !disabled) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- sending is the effect
+      setSendWhenFree(false);
+      submit();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- submit reads the latest text
+  }, [sendWhenFree, running, disabled]);
+
+  // Hands-free: after a pause, count down, then send; speaking again keeps the answer going.
+  const paused =
+    !!props.handsFree &&
+    !waiting &&
+    !!hearing?.heard &&
+    !hearing.speaking &&
+    hearing.quiet >= QUIET_BEFORE_SENDING;
+  useEffect(() => {
+    if (!paused) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- the countdown follows the pause
+      setCountdown(null);
+      return;
+    }
+    const began = Date.now();
+    setCountdown(COUNTDOWN);
+    const timer = window.setInterval(() => {
+      const left = COUNTDOWN - (Date.now() - began) / 1000;
+      if (left > 0) {
+        setCountdown(Math.ceil(left));
+        return;
+      }
+      window.clearInterval(timer);
+      setCountdown(null);
+      mic.current?.finish(true);
+    }, 100);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [paused]);
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -61,6 +115,21 @@ export function Composer(props: ComposerProps) {
           {shown}
         </p>
       )}
+      {countdown !== null && (
+        <p className="delivery sending" role="status">
+          Sending in {countdown}. Keep talking to go on, or{" "}
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              setWaiting(true);
+            }}
+          >
+            wait
+          </button>{" "}
+          and press Done when you finish.
+        </p>
+      )}
       {voice && (
         <p className="delivery">
           Spoken: {delivery(voice)}. Edit the text if a word came out wrong.
@@ -70,9 +139,10 @@ export function Composer(props: ComposerProps) {
         <textarea
           ref={box}
           rows={1}
-          value={text}
+          value={shownText}
+          readOnly={live !== null}
           aria-label={props.label ?? "Message"}
-          placeholder={placeholder}
+          placeholder={live === null ? placeholder : "Listening"}
           onChange={(event) => {
             setText(event.target.value);
           }}
@@ -81,17 +151,30 @@ export function Composer(props: ComposerProps) {
         <Mic
           hint={props.hint ?? ""}
           label={props.speakLabel}
-          disabled={running || disabled}
-          onText={(transcript) => {
+          disabled={(running && !props.handsFree?.turn) || disabled}
+          handsFree={props.handsFree}
+          ref={mic}
+          onHearing={(update) => {
             setMicError("");
-            setText((before) =>
-              before.trim() ? `${before.trim()} ${transcript.text}` : transcript.text,
-            );
-            setVoice({
+            if (update === null || hearing === null) setWaiting(false); // a new answer
+            setHearing(update);
+          }}
+          onText={(transcript, auto) => {
+            setMicError("");
+            const spoken = {
               seconds: transcript.seconds,
               wpm: transcript.wpm,
               fillers: transcript.fillers,
-            });
+            };
+            if (auto && !running) {
+              void send(joined(text, transcript.text), spoken);
+              setText("");
+              setVoice(undefined);
+              return;
+            }
+            if (auto) setSendWhenFree(true); // the interviewer was cut off mid-reply
+            setText((before) => joined(before, transcript.text));
+            setVoice(spoken);
             box.current?.focus();
           }}
           onError={setMicError}
@@ -108,6 +191,10 @@ export function Composer(props: ComposerProps) {
       </div>
     </div>
   );
+}
+
+function joined(before: string, after: string): string {
+  return [before.trim(), after.trim()].filter(Boolean).join(" ");
 }
 
 export function delivery(voice: Delivery): string {

@@ -11,6 +11,7 @@ export function Review() {
   const [results, setResults] = useState<boolean[]>([]);
   const [shown, setShown] = useState(false);
   const [answer, setAnswer] = useState("");
+  const [live, setLive] = useState<string | null>(null); // the answer as it is spoken
   const [verdict, setVerdict] = useState<Verdict | "checking" | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -174,7 +175,8 @@ export function Review() {
               <textarea
                 id="answer"
                 rows={3}
-                value={answer}
+                value={live === null ? answer : [answer.trim(), live].filter(Boolean).join(" ")}
+                readOnly={live !== null}
                 placeholder="Type it, or press Speak and say it as you would in an interview"
                 onChange={(event) => {
                   setAnswer(event.target.value);
@@ -183,6 +185,9 @@ export function Review() {
               <Mic
                 label
                 hint={card.question}
+                onHearing={(hearing) => {
+                  setLive(hearing && hearing.text);
+                }}
                 onText={(transcript) => {
                   setAnswer((before) => [before.trim(), transcript.text].filter(Boolean).join(" "));
                   setError("");
