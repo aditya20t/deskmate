@@ -31,7 +31,7 @@ export default function Tutor({ chatId }: { chatId: string }) {
   }, []);
 
   useEffect(() => {
-    document.title = "Tutor - Deskmate";
+    document.title = "Buddy - Deskmate";
     // eslint-disable-next-line react-hooks/set-state-in-effect -- state is set after the request
     void refresh();
   }, [refresh, chatId]);
@@ -41,7 +41,7 @@ export default function Tutor({ chatId }: { chatId: string }) {
   return (
     <div className="tutor-page">
       <aside aria-label="Chats">
-        <Link to="/tutor" className="button">
+        <Link to="/buddy" className="button">
           New chat
         </Link>
         {GROUPS.map(({ kind, title }) => {
@@ -56,7 +56,7 @@ export default function Tutor({ chatId }: { chatId: string }) {
               <ul>
                 {group.map((chat) => (
                   <li key={chat.id}>
-                    <Link to={`/tutor/${chat.id}`} current={chat.id === chatId}>
+                    <Link to={`/buddy/${chat.id}`} current={chat.id === chatId}>
                       <span>{chat.title}</span>
                       <time dateTime={chat.updated}>{chatTime(chat.updated)}</time>
                     </Link>
@@ -67,7 +67,7 @@ export default function Tutor({ chatId }: { chatId: string }) {
           );
         })}
       </aside>
-      {chatId ? <Conversation key={chatId} id={chatId} home="/tutor" /> : <NewChat key="new" />}
+      {chatId ? <Conversation key={chatId} id={chatId} home="/buddy" /> : <NewChat key="new" />}
     </div>
   );
 }
@@ -80,7 +80,7 @@ function NewChat() {
     setStarting(true);
     try {
       const chat = await api.startChat(text);
-      navigate(`/tutor/${chat.id}`);
+      navigate(`/buddy/${chat.id}`);
     } catch (problem) {
       setError(errorText(problem));
       setStarting(false);
@@ -92,8 +92,8 @@ function NewChat() {
       <div className="welcome">
         <h1>What are we working on?</h1>
         <p>
-          Ask anything, or paste a paper link. The tutor knows your plan, adds review cards as you
-          go, and asks before it changes a file.
+          Ask anything, or paste a paper link. Buddy knows your plan, adds review cards as you go,
+          and asks before it changes a file.
         </p>
         <div className="starters">
           {STARTERS.map(([label, text]) => (

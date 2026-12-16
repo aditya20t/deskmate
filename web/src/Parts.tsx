@@ -88,6 +88,7 @@ const STEP_KINDS: StepKind[] = [
   [/^Looked through /, (n) => `looked through your files${times(n)}`],
   [/^Changed /, (n, first) => (n === 1 ? lowerFirst(first) : `changed ${n} files`)],
   [/^Saving the paper/, () => "saved the paper"],
+  [/^Updated your coding profiles/, () => "updated your coding profiles"],
   [
     /^Skipped /,
     (n) => (n === 1 ? "skipped a file that isn't shared" : `skipped ${n} files that aren't shared`),

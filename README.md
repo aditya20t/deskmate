@@ -1,6 +1,6 @@
 # Deskmate
 
-A study desk that runs on your own computer, on top of your own Markdown plan and flashcards, with a tutor that runs on your own Claude Code or Codex.
+A study desk that runs on your own computer, on top of your own Markdown plan and flashcards, with Buddy, an AI tutor that runs on your own Claude Code or Codex.
 
 ![Today: the day's plan, reviews due and the next item in each plan](docs/screenshots/today.png)
 
@@ -8,16 +8,16 @@ Deskmate opens on what to do today, runs your flashcard reviews, and writes the 
 Your plan and cards stay plain Markdown, so you, Claude Code and Codex can all keep editing them.
 Deskmate itself has no account, no server to host and no database: everything lives in one folder you choose.
 
-- **Today**: your plan for the day, made with the tutor to fit the time you have, due reviews, and the next item in each plan.
-- **Tutor**: chat to learn, get quizzed or plan. It adds review cards as you go, plans series of lessons, and sets up practice interviews.
-- **Review**: spaced-repetition flashcards, answered by typing or speaking, with an optional check of your answer by the tutor.
+- **Today**: your plan for the day, made with Buddy to fit the time you have, due reviews, and the next item in each plan.
+- **Buddy**: chat to learn, get quizzed or plan. It adds review cards as you go, plans series of lessons, and sets up practice interviews.
+- **Review**: spaced-repetition flashcards, answered by typing or speaking, with an optional check of your answer by Buddy.
 - **AI interviewer**: timed concept, coding, system design and research interviews that follow up on your answers, ending with a score, how each topic went and what to fix.
-- **Papers**: paste an arXiv or OpenReview link, or a PDF, and the tutor walks you through it with the paper's real figures.
+- **Papers**: paste an arXiv or OpenReview link, or a PDF, and Buddy walks you through it with the paper's real figures.
 - **Progress**: an activity calendar, your review deck, interview scores, plans, and your LeetCode, Codeforces and AtCoder profiles.
 
-| Tutor | Review |
+| Buddy | Review |
 | --- | --- |
-| ![A tutor chat with math, code and review cards it added](docs/screenshots/tutor.png) | ![A flashcard with the answer checked by the tutor](docs/screenshots/review.png) |
+| ![A chat with Buddy, with math, code and review cards it added](docs/screenshots/tutor.png) | ![A flashcard with the answer checked by Buddy](docs/screenshots/review.png) |
 | **Papers** | **Progress** |
 | ![A paper walk-through with one of its figures](docs/screenshots/papers.png) | ![The activity calendar and review deck](docs/screenshots/progress.png) |
 
@@ -26,7 +26,7 @@ It has a dark theme and works on a phone too.
 <p align="center">
   <img src="docs/screenshots/today-dark.png" alt="Today in the dark theme" width="62%">
   &nbsp;
-  <img src="docs/screenshots/tutor-phone.png" alt="A tutor chat on a phone" width="19%">
+  <img src="docs/screenshots/tutor-phone.png" alt="A chat with Buddy on a phone" width="19%">
 </p>
 
 ## Get started
@@ -51,12 +51,12 @@ The app remembers the folder, so next time `uv run deskmate` is enough.
 
 ## Claude Code or Codex
 
-The bottom of Today shows which tutor apps are installed and signed in.
-With one, the tutor runs on that.
+The bottom of Today shows which AI apps are installed and signed in.
+With one, Buddy runs on that.
 With both, you choose there, and you can switch at any time.
 A chat carries on in the other app with everything said so far, and the review answer check moves with it.
 
-The tutor works the same on both: the same teaching, the same study tools, and the same rule that it changes a file only after you approve.
+Buddy works the same on both: the same teaching, the same study tools, and the same rule that it changes a file only after you approve.
 In your settings, `model` picks the Claude Code model and `codex_model` the Codex one; by default each app uses its own setting.
 
 ## Your study folder
@@ -74,10 +74,12 @@ In the settings:
 - Each `[[lanes]]` entry points to a Markdown file with `- [ ]` items, such as a course roadmap or a problem list.
   A lane with `read_only = true` is shown but never changed, which suits files another agent maintains.
 - Each `[[phases]]` entry names a stretch of time, such as a two-week cycle, and shows the days left.
-- `[tutor]` adds files outside the folder the tutor may read, a model, and your own rules.
+- `[buddy]` adds files outside the folder Buddy may read, a model, and your own rules.
+  Settings from before Buddy had its name say `[tutor]`, which still works.
   Its `about_me` lists notes about you (goals, background, how you learn, what's shaky).
-  The tutor and the interviewer read them, and your last journal entry, at the start of every chat, so they teach you rather than anyone.
-- `[profiles]` holds your public coding handles, for the Progress page.
+  Buddy and the interviewer read them, and your last journal entry, at the start of every chat, so they teach you rather than anyone.
+- `[profiles]` holds your public LeetCode, Codeforces and AtCoder usernames, for the Progress page.
+  You can also add them on Progress, or ask Buddy to, and each one is looked up on its site before it is saved.
 - `[activity]` names a journal folder and daily logs, so those days count as study.
 - `[papers]` names the papers folder and the research interests that seed suggestions.
 
@@ -95,12 +97,13 @@ Box: 1 | Due: 2026-01-31
 A right answer moves a card up one box and a wrong answer sends it back to box 1.
 The default waits are 1, 3, 7, 16 and 35 days, and a right answer in the last box retires the card.
 
-## The tutor
+## Buddy
 
-The tutor runs in your study folder, on the Claude Code or Codex installed on your computer.
+Buddy is your tutor.
+It runs in your study folder, on the Claude Code or Codex installed on your computer.
 Claude Code takes your own teaching rules from a `CLAUDE.md` there, and Codex from an `AGENTS.md`, or the `CLAUDE.md` when there is none.
 Codex also follows your global `~/.codex/AGENTS.md`, as it does in every Codex session.
-The tutor knows where you are in your plan, reads the files your settings point to, and searches the web.
+Buddy knows where you are in your plan, reads the files your settings point to, and searches the web.
 It has no terminal, and it changes a file only after you see the exact change and press Save change.
 Read-only lanes, the app's own files and anything outside your study folder are never changed.
 
@@ -110,22 +113,23 @@ While you chat, it can act for you:
   They show in the chat, where you can remove any, and their first review is the next day.
 - Set up a practice interview, which then waits on Today until you start it.
 - Plan a series of lessons on a topic and, once you approve, save it to your lessons file.
-  Today shows the next lesson, and the tutor ticks each one off as you finish it.
+  Today shows the next lesson, and Buddy ticks each one off as you finish it.
 - Save a paper and show you its figures and tables, cropped from the real pages.
+- Save your coding profiles when you give it your usernames.
 
 Chats you had with Claude Code itself in the study folder show up under "From Claude Code".
 They stay as they were, and you can carry one on in a new chat.
 
 ## Your day
 
-Today opens with the last seven days at a glance and, until you have one, a button to plan the day with the tutor.
-The tutor says where you stand, asks once what got in the way if you missed days, and asks how much time you have and when you will start.
+Today opens with the last seven days at a glance and, until you have one, a button to plan the day with Buddy.
+Buddy says where you stand, asks once what got in the way if you missed days, and asks how much time you have and when you will start.
 Then it makes a plan that fits that time, carries over what matters most from the last plan, and says what it dropped, so missed work never piles up.
 If the same thing keeps slipping, it names the pattern, suggests one change, and once you agree, proposes adding it to your profile notes.
 
 The plan shows at the top of Today, and its next item has the one green button on the page: Start review, Start, or Continue when you have already started it.
-Start opens a tutor chat for that item, and Continue opens the same chat again.
-Plan items and reviews tick themselves as the work gets done; you tick other tasks yourself, or tell the tutor you finished them.
+Start opens a chat with Buddy for that item, and Continue opens the same chat again.
+Plan items and reviews tick themselves as the work gets done; you tick other tasks yourself, or tell Buddy you finished them.
 A plan can include the next of your lessons.
 
 Below the plan, Up next shows the next item in each lane.
@@ -142,7 +146,7 @@ A study chat left without a wrap-up shows on Today under "Not wrapped up yet", o
 A session from an earlier day is saved under that day.
 Typing `/wrap` counts as a wrap-up too.
 
-From two days before each cycle in your settings ends, until six days after, Today offers a look-back with the tutor.
+From two days before each cycle in your settings ends, until six days after, Today offers a look-back with Buddy.
 It opens with the cycle in numbers: study days and the longest gap, day plans kept, reviews and interview scores.
 Then it asks what helped and what got in the way, proposes the next cycle's pace from the days you actually studied, and saves it to your progress file and profile notes once you approve.
 
@@ -161,7 +165,7 @@ Say you don't know, and it asks an easier version to find what you do know, then
 Ask for a hint, and you get a small one, which counts in the result.
 
 At the end you get a score out of 10, how each topic went, what went well, what to fix, and review cards for the gaps.
-Go over it with the tutor, which takes your gaps one at a time, and when you plan a day, the tutor knows which topics were weak.
+Go over it with Buddy, which takes your gaps one at a time, and when you plan a day, Buddy knows which topics were weak.
 
 Answer by voice or by typing.
 Speech is turned into text on your own computer with [whisper.cpp](https://github.com/ggml-org/whisper.cpp), and nothing is uploaded.
@@ -171,7 +175,7 @@ You see your pace in words a minute and how many filler words you used, and so d
 ## Papers
 
 Add a paper by its arXiv or OpenReview link, a link to a PDF, or a PDF from your computer.
-The tutor gives you the gist with the main figure, then goes through it step by step, asking you a question after each step, so you get the important parts without reading every page.
+Buddy gives you the gist with the main figure, then goes through it step by step, asking you a question after each step, so you get the important parts without reading every page.
 Numbers it quotes come with their page.
 
 The Papers page also searches arXiv, lists today's trending papers, and shows new papers on the interests in your settings.
@@ -181,8 +185,8 @@ The Papers page also searches arXiv, lists today's trending papers, and shows ne
 - The server only listens on your own computer, and other websites can't use it.
 - The app checks whether Claude Code and Codex are installed and signed in.
   You sign in inside those apps, and Deskmate never sees your password or tokens.
-- Tutor chats and answer checks use your Claude or ChatGPT plan's usage limits, like any other Claude Code or Codex session.
-- The tutor gets no terminal on either app.
+- Chats with Buddy and answer checks use your Claude or ChatGPT plan's usage limits, like any other Claude Code or Codex session.
+- Buddy gets no terminal on either app.
   On Codex it runs with a read-only sandbox, and without your own MCP servers, plugins or apps; it reads and changes files only through Deskmate, which asks you first.
 - Speech never leaves your computer.
 - Coding profiles are read from the sites' public pages, and only for the handles in your settings.

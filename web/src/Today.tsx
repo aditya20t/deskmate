@@ -158,7 +158,7 @@ function DayPanel({ check, onTick }: { check: CheckIn; onTick: (plan: DayPlan) =
     setBusy(true);
     try {
       if (plan?.chat) {
-        navigate(`/tutor/${plan.chat}`);
+        navigate(`/buddy/${plan.chat}`);
         return;
       }
       const chat = await api.startChat(`Let's plan today, ${longDay(check.today)}.`, {
@@ -166,7 +166,7 @@ function DayPanel({ check, onTick }: { check: CheckIn; onTick: (plan: DayPlan) =
         prompted: true,
         title: `Plan for ${longDay(check.today)}`,
       });
-      navigate(`/tutor/${chat.id}`);
+      navigate(`/buddy/${chat.id}`);
     } catch (problem) {
       setError(errorText(problem));
       setBusy(false);
@@ -194,7 +194,7 @@ function DayPanel({ check, onTick }: { check: CheckIn; onTick: (plan: DayPlan) =
     setBusy(true);
     try {
       const { chat } = await api.startItem(index);
-      navigate(`/tutor/${chat}`);
+      navigate(`/buddy/${chat}`);
     } catch (problem) {
       setError(errorText(problem));
       setBusy(false);
@@ -284,7 +284,7 @@ function DayPanel({ check, onTick }: { check: CheckIn; onTick: (plan: DayPlan) =
       ) : (
         <div className="day-actions">
           <button type="button" className="primary" disabled={busy} onClick={() => void talk()}>
-            Plan with the tutor
+            Plan with Buddy
           </button>
         </div>
       )}
@@ -316,7 +316,7 @@ function standing(check: CheckIn): string {
     const day = weekday(check.previous.date, check.today);
     parts.push(`${count(left, "thing")} left from ${day}'s plan.`);
   }
-  parts.push("Tell the tutor how much time you have, and it fits today to that.");
+  parts.push("Tell Buddy how much time you have, and it fits today to that.");
   return parts.join(" ");
 }
 
@@ -395,7 +395,7 @@ function UnwrappedPanel({
     try {
       if (wrap) {
         await api.wrapUp(id);
-        navigate(`/tutor/${id}`);
+        navigate(`/buddy/${id}`);
         return;
       }
       await api.skipWrapUp(id);
@@ -416,7 +416,7 @@ function UnwrappedPanel({
       <ul>
         {sessions.map((session) => (
           <li key={session.id}>
-            <Link to={`/tutor/${session.id}`} className="unwrapped-title">
+            <Link to={`/buddy/${session.id}`} className="unwrapped-title">
               {session.title}
             </Link>
             <time dateTime={session.updated}>{chatTime(session.updated)}</time>
@@ -462,7 +462,7 @@ function LookBackPanel({ due }: { due: LookBack }) {
             title: `Look back at ${due.name}`,
           })
         ).id;
-      navigate(`/tutor/${chat}`);
+      navigate(`/buddy/${chat}`);
     } catch (problem) {
       setError(errorText(problem));
       setBusy(false);
@@ -474,7 +474,7 @@ function LookBackPanel({ due }: { due: LookBack }) {
       <div className="panel-summary">
         <h2 id="look-back-heading">{cycleEnd(due)}</h2>
         <p>
-          Look back at it with the tutor: what worked, what slipped
+          Look back at it with Buddy: what worked, what slipped
           {due.next ? `, and the pace for ${due.next}.` : ", and what comes next."}
         </p>
       </div>
@@ -515,7 +515,7 @@ function ReviewPanel({
         <p>
           {reviewNote(reviews)}
           {newCards > 0 &&
-            ` The tutor added ${count(newCards, "new card")} today, first review tomorrow.`}
+            ` Buddy added ${count(newCards, "new card")} today, first review tomorrow.`}
         </p>
       </div>
       {reviews.due > 0 && !planned && (
@@ -577,7 +577,7 @@ function LaneRow({
   const talk = async (open: () => Promise<string>) => {
     setSaving(true);
     try {
-      navigate(`/tutor/${await open()}`);
+      navigate(`/buddy/${await open()}`);
     } catch (problem) {
       setError(errorText(problem));
       setSaving(false);
@@ -625,7 +625,7 @@ function LaneRow({
         )}
         {!next && !lane.problem && !fold && <h3>{emptyHeading(lane)}</h3>}
         {!next && !lane.problem && lane.lessons && (
-          <p className="detail">Plan a series with the tutor, and the next lesson shows here.</p>
+          <p className="detail">Plan a series with Buddy, and the next lesson shows here.</p>
         )}
         {(lane.problem || error) && (
           <p className="inline-problem" role="alert">
@@ -770,7 +770,7 @@ function Meter({ done, total, label }: { done: number; total: number; label: str
   );
 }
 
-/** The tutor apps, and with both signed in, the choice of which one the tutor runs on. */
+/** The AI apps, and with both signed in, the choice of which one Buddy runs on. */
 function Accounts() {
   const [accounts, setAccounts] = useState<TutorApps | null>(null);
   const [error, setError] = useState("");
@@ -821,21 +821,21 @@ function Accounts() {
   let summary = "Checking which apps are signed in.";
   if (accounts) {
     const only = ready.length === 1 ? ready[0] : undefined;
-    if (choosing) summary = "Choose the app the tutor runs on. Sign-in stays inside each app.";
-    else if (only) summary = `The tutor runs on ${only.name}. Sign-in stays inside each app.`;
-    else summary = "Install and sign in to Claude Code or Codex to use the tutor.";
+    if (choosing) summary = "Choose the app Buddy runs on. Sign-in stays inside each app.";
+    else if (only) summary = `Buddy runs on ${only.name}. Sign-in stays inside each app.`;
+    else summary = "Install and sign in to Claude Code or Codex to use Buddy.";
   }
 
   return (
     <section className="accounts" aria-labelledby="accounts-heading">
       <div>
-        <h2 id="accounts-heading">Tutor apps</h2>
+        <h2 id="accounts-heading">AI apps</h2>
         <p>{summary}</p>
       </div>
       {error ? (
         <p className="inline-problem">{error}</p>
       ) : (
-        <ul aria-busy={!accounts} role={choosing ? "radiogroup" : undefined} aria-label="Tutor app">
+        <ul aria-busy={!accounts} role={choosing ? "radiogroup" : undefined} aria-label="AI app">
           {accounts ? (
             accounts.accounts.map((account) => (
               <AccountRow

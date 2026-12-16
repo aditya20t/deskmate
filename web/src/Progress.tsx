@@ -1,12 +1,20 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, errorText, type ActivityDay, type CodingProfile, type ProgressData } from "./api";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  api,
+  errorFields,
+  errorText,
+  type ActivityDay,
+  type CodingProfile,
+  type Platform,
+  type ProgressData,
+} from "./api";
 import { chatTime, count, shortDay } from "./dates";
 import { useLive } from "./live";
 import { mockName } from "./mockTypes";
 import { Problem } from "./Problem";
 import { Link } from "./router";
 
-const PLATFORM_NAMES: Record<CodingProfile["platform"], string> = {
+const PLATFORM_NAMES: Record<Platform, string> = {
   leetcode: "LeetCode",
   codeforces: "Codeforces",
   atcoder: "AtCoder",
@@ -17,7 +25,7 @@ type Kind = [key: string, say: (amount: number) => string];
 
 const KINDS: Kind[] = [
   ["reviews", (amount) => count(amount, "review")],
-  ["tutor", (amount) => count(amount, "tutor message")],
+  ["tutor", (amount) => count(amount, "Buddy message")],
   ["mocks", (amount) => count(amount, "interview answer")],
   ["notes", (amount) => count(amount, "session note")],
 ];
@@ -33,6 +41,7 @@ export default function Progress() {
   const [coding, setCoding] = useState<CodingProfile[] | null>(null);
   const [codingError, setCodingError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [error, setError] = useState("");
 
   const load = useCallback(async () => {
@@ -168,25 +177,46 @@ export default function Progress() {
       <section aria-labelledby="coding-heading">
         <div className="section-head">
           <h2 id="coding-heading">Coding profiles</h2>
-          {coding && coding.length > 0 && (
-            <button
-              type="button"
-              className="quiet"
-              disabled={refreshing}
-              onClick={() => void loadCoding(true)}
-            >
-              {refreshing ? "Refreshing" : "Refresh"}
-            </button>
+          {coding && coding.length > 0 && !editing && (
+            <div className="section-actions">
+              <button
+                type="button"
+                className="quiet"
+                onClick={() => {
+                  setEditing(true);
+                }}
+              >
+                Edit
+              </button>
+              <button
+                type="button"
+                className="quiet"
+                disabled={refreshing}
+                onClick={() => void loadCoding(true)}
+              >
+                {refreshing ? "Refreshing" : "Refresh"}
+              </button>
+            </div>
           )}
         </div>
         {codingError && <p className="inline-problem">{codingError}</p>}
         {coding === null ? (
           !codingError && <p className="loading">Loading profiles</p>
-        ) : coding.length === 0 ? (
-          <p className="panel empty">
-            Add your handles under [profiles] in your settings, such as leetcode = "your-handle", to
-            see them here.
-          </p>
+        ) : coding.length === 0 || editing ? (
+          <ProfileForm
+            saved={coding}
+            cancel={
+              coding.length > 0
+                ? () => {
+                    setEditing(false);
+                  }
+                : undefined
+            }
+            done={(profiles) => {
+              setCoding(profiles);
+              setEditing(false);
+            }}
+          />
         ) : (
           <div className="profiles">
             {coding.map((profile) => (
@@ -379,6 +409,96 @@ function Bar({ label, value, max, note, href }: BarProps) {
       </span>
       <span className="bar-value">{note}</span>
     </div>
+  );
+}
+
+const PLATFORMS = Object.keys(PLATFORM_NAMES) as Platform[];
+
+interface ProfileFormProps {
+  saved: CodingProfile[];
+  /** Close the form without saving; none when there is nothing to go back to. */
+  cancel?: () => void;
+  done: (profiles: CodingProfile[]) => void;
+}
+
+/** Add, change or take away coding profiles. Each new username is looked up on its site. */
+function ProfileForm({ saved, cancel, done }: ProfileFormProps) {
+  const [handles, setHandles] = useState(() =>
+    Object.fromEntries(
+      PLATFORMS.map((platform) => [
+        platform,
+        saved.find((profile) => profile.platform === platform)?.handle ?? "",
+      ]),
+    ),
+  );
+  const [saving, setSaving] = useState(false);
+  const [problems, setProblems] = useState<Record<string, string>>({});
+  const [error, setError] = useState("");
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    setSaving(true);
+    try {
+      done((await api.saveCoding(handles)).profiles);
+    } catch (problem) {
+      const fields = errorFields(problem);
+      setProblems(fields);
+      setError(Object.keys(fields).length ? "" : errorText(problem));
+      setSaving(false);
+    }
+  };
+
+  return (
+    <form className="panel profile-form" onSubmit={(event) => void save(event)}>
+      <p>
+        {cancel
+          ? "Clear a box to take that profile away."
+          : "Add your public profiles to see your solves, ratings and contests here. Each one is optional, and there is no sign-in."}
+      </p>
+      <div className="profile-fields">
+        {PLATFORMS.map((platform, index) => (
+          <label key={platform} className="field">
+            <span>{PLATFORM_NAMES[platform]}</span>
+            <input
+              value={handles[platform]}
+              maxLength={300}
+              placeholder="Username or profile link"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              // Edit opens this form, so typing can start at once.
+              autoFocus={Boolean(cancel) && index === 0}
+              aria-invalid={platform in problems}
+              aria-describedby={platform in problems ? `${platform}-problem` : undefined}
+              onChange={(event) => {
+                setHandles({ ...handles, [platform]: event.target.value });
+              }}
+            />
+            {problems[platform] && (
+              <small id={`${platform}-problem`} className="inline-problem">
+                {problems[platform]}
+              </small>
+            )}
+          </label>
+        ))}
+      </div>
+      {error && (
+        <p className="inline-problem" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="form-actions">
+        <button type="submit" className="primary" disabled={saving}>
+          {saving ? "Checking" : "Save"}
+        </button>
+        {cancel && (
+          <button type="button" className="quiet" disabled={saving} onClick={cancel}>
+            Cancel
+          </button>
+        )}
+        <p className="note">Or tell Buddy your usernames in any chat.</p>
+      </div>
+    </form>
   );
 }
 

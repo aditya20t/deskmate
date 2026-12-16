@@ -1,7 +1,7 @@
 from datetime import date
 
 from deskmate.cards import parse_deck
-from deskmate.config import load_config, settings_path
+from deskmate.config import load_config, save_profiles, settings_path
 from deskmate.plan import parse_plan
 from deskmate.views import lane_view
 from deskmate.workspace import set_up
@@ -52,3 +52,17 @@ def test_a_folder_with_settings_is_left_alone(tmp_path):
     assert set_up(tmp_path) == []
     assert not (tmp_path / "cards.md").exists()
     assert not (tmp_path / "plan.md").exists()
+
+
+def test_saved_profiles_go_under_the_examples_in_the_sample_settings(tmp_path):
+    set_up(tmp_path)
+    before = settings_path(tmp_path).read_text()
+    save_profiles(tmp_path, {"leetcode": "alice", "atcoder": "bob"})
+    examples = '# atcoder = "your-handle"\n'
+    added = 'leetcode = "alice"\natcoder = "bob"\n'
+    # Right under the examples, before the blank line and the comment that opens [activity].
+    assert settings_path(tmp_path).read_text() == before.replace(examples, examples + added)
+    assert load_config(tmp_path).profiles == {"leetcode": "alice", "atcoder": "bob"}
+
+    save_profiles(tmp_path, {})
+    assert settings_path(tmp_path).read_text() == before

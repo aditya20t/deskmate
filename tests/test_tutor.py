@@ -18,10 +18,10 @@ from claude_agent_sdk import (
 )
 from fastapi.testclient import TestClient
 
-from deskmate import days, papers, reviews, tutor_routes, tutor_tools, wrapup
+from deskmate import days, papers, profiles, reviews, tutor_routes, tutor_tools, wrapup
 from deskmate import tutor as tutor_module
 from deskmate.chats import Chat, ChatStore
-from deskmate.config import load_config
+from deskmate.config import ConfigError, load_config
 from deskmate.server import create_app
 from deskmate.tutor import ChatNotFound, Tutor, TutorError
 from deskmate.tutor_prompt import CHECK_IN_GUIDE, LOOK_BACK_GUIDE, study_snapshot
@@ -210,7 +210,7 @@ async def test_carries_on_when_claude_code_lost_the_session(home, monkeypatch):
     again.send(chat.id, "Question two")
     await finish(again, chat.id)
     assert FakeClaude.options[1].resume is None
-    assert "Learner: Question one\n\nTutor: Answerone" in FakeClaude.prompts[1]
+    assert "Learner: Question one\n\nBuddy: Answerone" in FakeClaude.prompts[1]
 
 
 @pytest.mark.parametrize("allow", [True, False])
@@ -709,7 +709,7 @@ async def test_imported_chats_stay_read_only_and_can_be_continued(home):
     chat = tutor.start("Let's continue", meta={"continues": imported.id})
     assert chat.title == "Planning my week"
     await finish(tutor, chat.id)
-    earlier = "<earlier_conversation>\nLearner: Plan my week\n\nTutor: Do arrays first."
+    earlier = "<earlier_conversation>\nLearner: Plan my week\n\nBuddy: Do arrays first."
     assert earlier in FakeClaude.prompts[0]
     await tutor.delete(imported.id)
     assert saved(home, imported.id)["meta"]["deleted"] is True
@@ -1306,3 +1306,43 @@ def test_the_look_back_chat_gets_the_cycle_in_numbers(home):
         settle(client, chat["id"])
         assert client.get("/api/today").json()["lookBack"] is None
         assert not wrapup.needs_wrap(make_tutor(home).chat(chat["id"]))
+
+
+async def test_buddy_saves_the_coding_profiles_the_learner_gives_it(home, monkeypatch):
+    def look_up(platform, handle, cache):
+        return "" if handle == "alice" else f"LeetCode has no user called {handle}."
+
+    monkeypatch.setattr(profiles, "check_handle", look_up)
+    FakeClaude.scripts = [
+        [
+            ("tool", "save_coding_profiles", {"leetcode": "https://leetcode.com/u/alice/"}),
+            ("tool", "save_coding_profiles", {"leetcode": "bob"}),
+            ("tool", "save_coding_profiles", {"codeforces": "a b"}),
+            ("tool", "save_coding_profiles", {}),
+            result(),
+        ]
+    ]
+    tutor = make_tutor(home)
+    chat = await finish(tutor, tutor.start("My LeetCode is alice, save it").id)
+    replies = [(reply["is_error"], reply["content"][0]["text"]) for reply in FakeClaude.results]
+    assert replies == [
+        (False, "Saved. Coding profiles now: LeetCode alice. Progress shows them."),
+        (True, "LeetCode has no user called bob."),
+        (True, "A username on Codeforces has only letters, digits, _, . and -."),
+        (True, "Name at least one site to change."),
+    ]
+    assert load_config(home).profiles == {"leetcode": "alice"}
+    assert chat.messages[-1]["parts"] == [
+        {"kind": "step", "text": "Updated your coding profiles: LeetCode alice"}
+    ]
+    assert tutor_tools.PREFIX + "save_coding_profiles" not in tutor_tools.tool_names("mock")
+
+
+def test_buddy_s_settings_are_read_from_buddy_or_from_the_older_tutor(home):
+    settings = home / ".deskmate" / "config.toml"
+    settings.write_text(settings.read_text().replace("[tutor]\n", '[buddy]\nmodel = "opus"\n'))
+    assert load_config(home).tutor.model == "opus"
+
+    settings.write_text(settings.read_text() + '\n[tutor]\nmodel = "sonnet"\n')
+    with pytest.raises(ConfigError, match=r"both \[buddy\] and \[tutor\]"):
+        load_config(home)

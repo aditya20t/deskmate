@@ -132,7 +132,7 @@ async def test_a_chat_runs_on_codex_with_only_the_app_s_tools(home):
         [],
         "gpt-test",
     )
-    assert start["baseInstructions"].startswith("You are the learner's personal tutor")
+    assert start["baseInstructions"].startswith("You are Buddy, the learner's personal tutor")
     names = {tool["name"] for tool in start["dynamicTools"]}
     assert {"Read", "Glob", "Grep", "Edit", "Write"} <= names
     assert {name.removeprefix(tutor_tools.PREFIX) for name in tutor_tools.tool_names("chat")} <= (
@@ -247,7 +247,7 @@ async def test_a_thread_codex_lost_is_rebuilt_from_the_chat(home):
     finally:
         await tutor.close()
     text = sent(home, "turn/start")[1]["input"][0]["text"]
-    assert "<earlier_conversation>\nLearner: First\n\nTutor: One.\n</earlier_conversation>" in text
+    assert "<earlier_conversation>\nLearner: First\n\nBuddy: One.\n</earlier_conversation>" in text
     assert text.endswith("Second")
 
 
@@ -272,7 +272,7 @@ async def test_a_chat_moves_to_the_other_app_with_its_history(home):
     finally:
         await tutor.close()
     text = sent(home, "turn/start")[0]["input"][0]["text"]
-    assert "Learner: Explain RoPE\n\nTutor: Rot." in text
+    assert "Learner: Explain RoPE\n\nBuddy: Rot." in text
     assert sent(home, "thread/resume") == []
     assert tutor.chat(chat.id).meta["app"] == "codex"
     assert apps.chosen(config) == "codex"

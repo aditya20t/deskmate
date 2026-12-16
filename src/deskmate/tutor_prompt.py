@@ -1,4 +1,4 @@
-"""What the tutor is told: who it is, and where the learner stands today."""
+"""What Buddy is told: who it is, and where the learner stands today."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ _DATED = re.compile(r"\d{4}-\d{2}-\d{2}")
 _FRONT_MATTER = re.compile(r"\A---\n.*?\n---\n", re.DOTALL)
 
 SYSTEM = """\
-You are the learner's personal tutor inside Deskmate, a study desk on their own computer.
+You are Buddy, the learner's personal tutor inside Deskmate, a study desk on their own computer.
 You teach, quiz, plan, read papers with them and prepare them for interviews, as the conversation
 needs. The aim is that they understand and remember, not that they get answers.
 
@@ -274,8 +274,8 @@ Ending:
 """
 
 HANDOVER = """
-The learner's tutor set up this interview during a study session with them, and left you this
-brief. The candidate doesn't see it.
+Buddy, the learner's tutor, set up this interview during a study session with them, and left
+you this brief. The candidate doesn't see it.
 <tutor_brief>
 {brief}
 </tutor_brief>

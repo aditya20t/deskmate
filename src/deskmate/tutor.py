@@ -160,7 +160,7 @@ class Turn:
             self.show({"kind": "text", "text": text})
 
     def step(self, tool: str, values: dict[str, Any]) -> None:
-        """Show what the tutor looked at, in a word or two.
+        """Show what Buddy looked at, in a word or two.
 
         The page counts a run of these by their first words (see Parts.tsx), as in "Searched the
         web 8 times", so a new kind of step needs a phrase there too.
@@ -175,7 +175,7 @@ class Turn:
         elif tool not in {"Read", "Grep", "Glob"}:
             return  # Edits and the study tools have their own cards.
         elif self.access.decide(tool, values)[0] == "deny":
-            label = f"Skipped {file}, which isn't shared with the tutor"
+            label = f"Skipped {file}, which isn't shared with Buddy"
         elif tool == "Read":
             label = f"Read {file}"
         else:
@@ -562,7 +562,7 @@ class Tutor:
     ) -> Chat:
         """Send a message. ``wraps`` says it wraps the session up, as /wrap does too."""
         if chat.id in self._turns:
-            raise TutorError("The tutor is still answering. Wait, or press Stop first.")
+            raise TutorError("Buddy is still answering. Wait, or press Stop first.")
         config = self._config()
         if chat.kind == "mock" and chat.meta.get("state") == "ready":
             chat.meta |= {"state": "running", "started": now()}
@@ -767,7 +767,7 @@ def _history(messages: list[dict[str, Any]]) -> str:
             lines.append(f"Learner: {message['text']}")
         else:
             text = "\n".join(part["text"] for part in message["parts"] if part["kind"] == "text")
-            lines.append(f"Tutor: {text}")
+            lines.append(f"Buddy: {text}")
     return "\n\n".join(lines)[-_HISTORY_LIMIT:]
 
 

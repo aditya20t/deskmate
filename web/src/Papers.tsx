@@ -21,7 +21,7 @@ async function readWithTutor(source: Source): Promise<void> {
   else if ("file" in source) slug = (await api.uploadPaper(source.file, source.link)).slug;
   else slug = (await api.addPaper(source.link)).slug;
   const { id } = await api.readPaper(slug);
-  navigate(`/tutor/${id}`);
+  navigate(`/buddy/${id}`);
 }
 
 export default function Papers() {
@@ -59,7 +59,7 @@ export default function Papers() {
     <div className="papers">
       <div className="heading">
         <h1>Papers</h1>
-        <p>Paste a link and the tutor walks you through the paper, with its real figures.</p>
+        <p>Paste a link and Buddy walks you through the paper, with its real figures.</p>
       </div>
       <AddPaper busy={busy === "add"} read={(source) => read("add", source)} />
       {problem && (
@@ -91,7 +91,7 @@ export default function Papers() {
                     <button
                       type="button"
                       onClick={() => {
-                        navigate(`/tutor/${paper.chat ?? ""}`);
+                        navigate(`/buddy/${paper.chat ?? ""}`);
                       }}
                     >
                       Continue
@@ -103,7 +103,7 @@ export default function Papers() {
                       disabled={busy !== ""}
                       onClick={() => void read(paper.slug, { slug: paper.slug })}
                     >
-                      {busy === paper.slug ? "Opening" : "Read with tutor"}
+                      {busy === paper.slug ? "Opening" : "Read with Buddy"}
                     </button>
                   )}
                   <a
@@ -184,7 +184,7 @@ function AddPaper({ busy, read }: { busy: boolean; read: (source: Source) => Pro
       </label>
       <div className="add-actions">
         <button type="submit" className="primary" disabled={busy || !link.trim()}>
-          {busy ? "Fetching the paper" : "Read with tutor"}
+          {busy ? "Fetching the paper" : "Read with Buddy"}
         </button>
         <button
           type="button"
@@ -335,7 +335,7 @@ function Discover({
                     disabled={busy !== ""}
                     onClick={() => void read(paper.id, { link: paper.pageUrl })}
                   >
-                    {busy === paper.id ? "Fetching" : "Read with tutor"}
+                    {busy === paper.id ? "Fetching" : "Read with Buddy"}
                   </button>
                 </div>
               </li>

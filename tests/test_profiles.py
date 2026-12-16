@@ -3,6 +3,7 @@ from __future__ import annotations
 import calendar
 import io
 import json
+import re
 import threading
 import urllib.error
 from datetime import date, datetime, time, timedelta
@@ -602,3 +603,51 @@ def test_a_cache_from_before_solved_problems_counts_none(serve, tmp_path):
     assert solved_problems({"leetcode": "alice"}, tmp_path / "cache") == frozenset()
     path.write_text(json.dumps(entry | {"accepted": "not a list"}))
     assert solved_problems({"leetcode": "alice"}, tmp_path / "cache") == frozenset()
+
+
+@pytest.mark.parametrize(
+    ("platform", "text", "handle"),
+    [
+        ("leetcode", "  alice ", "alice"),
+        ("leetcode", "@alice", "alice"),
+        ("leetcode", "https://leetcode.com/u/alice/", "alice"),
+        ("leetcode", "leetcode.com/alice", "alice"),
+        ("codeforces", "https://www.codeforces.com/profile/a.b-c_d", "a.b-c_d"),
+        ("atcoder", "https://atcoder.jp/users/alice?lang=en", "alice"),
+        ("atcoder", "   ", ""),
+    ],
+)
+def test_a_username_or_a_link_to_the_profile_gives_the_username(platform, text, handle):
+    assert profiles.handle_from(platform, text) == handle
+
+
+@pytest.mark.parametrize(
+    ("platform", "text", "message"),
+    [
+        ("leetcode", "codeforces.com/profile/alice", "That isn't a link to a LeetCode profile."),
+        ("codeforces", "https://codeforces.com/", "That isn't a link to a Codeforces profile."),
+        ("atcoder", "alice bob", "A username on AtCoder has only letters, digits, _, . and -."),
+    ],
+)
+def test_anything_else_is_refused_in_plain_words(platform, text, message):
+    with pytest.raises(ValueError, match=re.escape(message)):
+        profiles.handle_from(platform, text)
+
+
+def test_a_username_is_looked_up_before_it_is_saved(serve, tmp_path):
+    cache = tmp_path / "cache"
+    serve({LEETCODE_API: {"data": {"matchedUser": None}}})
+    assert (
+        profiles.check_handle("leetcode", "nobody", cache) == "LeetCode has no user called nobody."
+    )
+
+    # A site that can't be reached doesn't stop the save: Progress says so until it answers.
+    serve({LEETCODE_API: urllib.error.URLError(OSError("offline"))})
+    assert profiles.check_handle("leetcode", "alice", cache) == ""
+
+    # What the site shared is kept, so Progress shows it without asking again.
+    serve({LEETCODE_API: leetcode_reply()})
+    assert profiles.check_handle("leetcode", "alice", cache) == ""
+    serve({})
+    (entry,) = coding_stats({"leetcode": "alice"}, cache)
+    assert (entry["ok"], entry["solved"]) == (True, 60)

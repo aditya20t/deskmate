@@ -1,4 +1,4 @@
-"""The app's own actions, offered to the tutor as tools: review cards, mock interviews, papers."""
+"""The app's own actions, offered to Buddy as tools: review cards, interviews, papers, plans."""
 
 from __future__ import annotations
 
@@ -12,9 +12,9 @@ from typing import Any, Protocol
 
 from claude_agent_sdk import McpSdkServerConfig, SdkMcpTool, create_sdk_mcp_server, tool
 
-from . import days, papers, reviews
+from . import days, handles, papers, profiles, reviews
 from .chats import Chat, now
-from .config import Config
+from .config import PLATFORMS, Config, ConfigError
 from .files import StudyFileError
 from .tutor_prompt import MOCK_TYPES, PAPER_GUIDE
 
@@ -68,6 +68,7 @@ _NAMES = {
         "show_page",
         "set_day_plan",
         "tick_task",
+        "save_coding_profiles",
     ],
     True: ["plan_interview", "note_topic", "add_cards", "finish_mock"],
 }
@@ -392,7 +393,51 @@ def _tools(host: Callable[[], Host]) -> list[SdkMcpTool[Any]]:
         )
         return _reply("Done. Today shows it at once.")
 
-    specs = (add_cards, create_mock, add_paper, show_figure, show_page, set_day_plan, tick_task)
+    @tool(
+        "save_coding_profiles",
+        "Save the learner's usernames on LeetCode, Codeforces or AtCoder, when they give you one "
+        "and want it saved. Progress then shows their stats, and plan items that link to a "
+        "problem they solved tick themselves. Each new username is looked up on its site first. "
+        "Pass only the sites to change; an empty string removes one. Never guess a username.",
+        {
+            "type": "object",
+            "properties": {
+                platform: {
+                    "type": "string",
+                    "description": f"Username on {profiles.site_name(platform)}, or a link to "
+                    "the profile.",
+                }
+                for platform in PLATFORMS
+            },
+        },
+    )
+    async def save_coding_profiles(args: dict[str, Any]) -> dict[str, Any]:
+        current = host()
+        changes = {name: args[name] for name in PLATFORMS if isinstance(args.get(name), str)}
+        if not changes:
+            return _reply("Name at least one site to change.", error=True)
+        saved = await asyncio.to_thread(handles.update, current.config, changes)
+        said = [
+            f"{profiles.site_name(name)} {saved[name]}"
+            if name in saved
+            else f"{profiles.site_name(name)} removed"
+            for name in PLATFORMS
+            if name in changes
+        ]
+        current.show({"kind": "step", "text": f"Updated your coding profiles: {', '.join(said)}"})
+        listed = ", ".join(f"{profiles.site_name(name)} {handle}" for name, handle in saved.items())
+        return _reply(f"Saved. Coding profiles now: {listed or 'none'}. Progress shows them.")
+
+    specs = (
+        add_cards,
+        create_mock,
+        add_paper,
+        show_figure,
+        show_page,
+        set_day_plan,
+        tick_task,
+        save_coding_profiles,
+    )
     interview = (plan_interview, note_topic, finish_mock)
     return [_safe(spec) for spec in (*specs, *interview)]
 
@@ -401,13 +446,20 @@ _FULL_PAGE = {"top": 0.0, "bottom": 1.0, "left": 0.0, "right": 1.0}
 
 
 def _safe(spec: SdkMcpTool[Any]) -> SdkMcpTool[Any]:
-    """Turn the app's own errors into a message the tutor can act on."""
+    """Turn the app's own errors into a message Buddy can act on."""
     handler: Callable[[Any], Awaitable[dict[str, Any]]] = spec.handler
 
     async def run(args: Any) -> dict[str, Any]:
         try:
             return await handler(args)
-        except (StudyFileError, reviews.ReviewConflict, papers.PaperError, days.PlanError) as exc:
+        except (
+            StudyFileError,
+            ConfigError,
+            reviews.ReviewConflict,
+            papers.PaperError,
+            days.PlanError,
+            handles.HandleError,
+        ) as exc:
             return _reply(str(exc), error=True)
 
     spec.handler = run

@@ -79,7 +79,7 @@ def set_up(folder: Path) -> list[Path]:
 
 _EMPTY_DECK = """# Review deck
 
-Cards the tutor adds go here, and you can write your own. Each card looks like this:
+Cards Buddy adds go here, and you can write your own. Each card looks like this:
 
 ```markdown
 ### C0001 | topic | a few words

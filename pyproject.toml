@@ -1,7 +1,7 @@
 [project]
 name = "deskmate"
 version = "0.1.0"
-description = "A local study desk with a tutor, flashcards, mock interviews and papers, on your own files."
+description = "A local study desk with Buddy, an AI tutor, plus flashcards, an AI interviewer and papers, on your own files."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -22,6 +22,7 @@ dependencies = [
     "fastapi>=0.115",
     "pypdfium2>=5.15.2",
     "pywhispercpp>=1.5.1",
+    "tomlkit>=0.13",
     "uvicorn>=0.32",
 ]
 
