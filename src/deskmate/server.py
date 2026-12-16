@@ -16,7 +16,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints
 
 from . import (
     accounts,
@@ -28,6 +28,7 @@ from . import (
     papers,
     profiles,
     reviews,
+    skills,
     voice,
     wrapup,
 )
@@ -37,7 +38,7 @@ from .config import Config, ConfigError, LaneConfig, load_config
 from .files import StudyFileError, read_text, write_text
 from .live import Streams
 from .paper_routes import paper_problem, paper_router
-from .plan import Group, Item, set_done
+from .plan import Group, Item, label, set_done
 from .progress import progress
 from .tutor import Tutor, TutorError
 from .tutor_routes import tutor_router
@@ -80,6 +81,16 @@ class Completion(BaseModel):
 
 
 _Handle = Annotated[str, StringConstraints(max_length=300)]
+
+
+_Name = Annotated[str, StringConstraints(max_length=200)]
+
+
+class Practice(BaseModel):
+    """Skills from the skill map by ID, and plan items by their key on it."""
+
+    skills: Annotated[list[_Name], Field(max_length=20)] = []
+    units: Annotated[list[_Name], Field(max_length=20)] = []
 
 
 class Handles(BaseModel):
@@ -237,7 +248,7 @@ def create_app(folder: Path, today: Callable[[], date] = date.today) -> FastAPI:
         if item is None:
             raise HTTPException(409, "That item changed in your plan. Refresh to see it.")
         try:
-            return {"chat": tutor.study(lane.id, item.key, item.code, days.label(item))}
+            return {"chat": tutor.study(lane.id, item.key, item.code, label(item))}
         except TutorError as exc:
             raise HTTPException(409, str(exc)) from None
 
@@ -251,6 +262,21 @@ def create_app(folder: Path, today: Callable[[], date] = date.today) -> FastAPI:
     @app.get("/api/progress")
     def get_progress() -> dict[str, Any]:
         return progress(config(), today())
+
+    @app.get("/api/skills")
+    def get_skills() -> dict[str, Any]:
+        return skills.skill_map(config(), skills.moment(today()))
+
+    @app.post("/api/skills/practise")
+    async def practise(choice: Practice) -> dict[str, str]:
+        """A chat with Buddy that checks these skills and plan items with fresh questions."""
+        picked = skills.practice(config(), skills.moment(today()), choice.skills, choice.units)
+        if not picked.names:
+            raise HTTPException(409, "Those skills aren't on your map any more. Refresh to see it.")
+        try:
+            return {"chat": tutor.practise(picked)}
+        except TutorError as exc:
+            raise HTTPException(409, str(exc)) from None
 
     @app.get("/api/progress/coding")
     async def get_coding(refresh: bool = False) -> dict[str, Any]:
@@ -398,7 +424,8 @@ def _warm_up() -> None:
 
 def _signature(config: Config, day: date) -> str:
     """Changes whenever a file the pages show changes, and at midnight."""
-    paths = [config.path, config.deck.path, config.review_log, *config.activity.logs]
+    paths = [config.path, config.deck.path, config.review_log, config.skill_log]
+    paths += config.activity.logs
     paths += [lane.file for lane in config.lanes]
     folders = [config.chats, config.papers.folder, config.days]
     if config.activity.journal:

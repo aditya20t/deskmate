@@ -11,6 +11,7 @@ _FENCE = re.compile(r"^\s*(```|~~~)")
 _ITEM = re.compile(r"^\s*[-*]\s+\[(?P<mark>[ xX])\]\s+(?P<text>.+?)\s*$")
 _CODE = re.compile(r"^(?P<code>[A-Z]{1,4}\d+(?:-[A-Z]{1,4}\d+)+)\s+(?P<rest>.+)$")
 _REFS = re.compile(r"\s*\[(?P<refs>\d{1,3}(?:\s*,\s*\d{1,3})*)\]$")
+_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
 
 
 @dataclass(frozen=True)
@@ -106,3 +107,13 @@ def set_done(text: str, item: Item, done: bool) -> str:
     lines = text.splitlines(keepends=True)
     lines[item.line] = re.sub(r"\[[ xX]\]", "[x]" if done else "[ ]", lines[item.line], count=1)
     return "".join(lines)
+
+
+def plain(text: str) -> str:
+    """Markdown text with each link shown as its words."""
+    return _LINK.sub(r"\1", text).strip()
+
+
+def label(item: Item) -> str:
+    """An item's code and title, as plain text."""
+    return " ".join(part for part in (item.code, plain(item.title)) if part)

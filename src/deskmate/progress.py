@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
-import json
 import re
 from collections import Counter, defaultdict
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
+from . import reviews
 from .cards import parse_deck
 from .chats import Chat, ChatStore
 from .config import Config
 from .files import StudyFileError, read_text
-from .views import lane_view, solved_problems
 
 WEEKS = 26
 _DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")
@@ -24,7 +23,6 @@ def progress(config: Config, today: date) -> dict[str, Any]:
     chats = ChatStore(config.chats).list()
     days = activity(config, first, today, chats)
     ratings = ratings_kept(config)
-    solved = solved_problems(config)
     logs = [_log_name(config, path) for path in config.activity.logs]
     since = (today - timedelta(days=29)).isoformat()
     recent = [entry for entry in ratings if entry["day"] >= since]
@@ -38,11 +36,6 @@ def progress(config: Config, today: date) -> dict[str, Any]:
             "missed30": sum(not entry["right"] for entry in recent),
         },
         "mocks": _mocks(chats),
-        "lanes": [
-            {"name": view["name"], "done": view["done"], "total": view["total"]}
-            for view in (lane_view(lane, solved) for lane in config.lanes)
-            if not view["problem"]
-        ],
     }
 
 
@@ -79,23 +72,11 @@ def _add(days: dict[str, dict[str, int]], day: str, kind: str, count: int) -> No
 
 
 def ratings_kept(config: Config) -> list[dict[str, Any]]:
-    """Each rating that still stands: an undo cancels the rating before it."""
-    try:
-        lines = config.review_log.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return []
-    kept: list[dict[str, Any]] = []
-    for line in lines:
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        if entry.get("result") == "undo":
-            if kept:
-                kept.pop()
-        elif entry.get("result") in {"right", "missed"} and _DATE.match(entry.get("at", "")):
-            kept.append({"day": entry["at"][:10], "right": entry["result"] == "right"})
-    return kept
+    """Each rating that still stands, by its day and whether it was right."""
+    return [
+        {"day": entry["at"][:10], "right": entry["result"] == "right"}
+        for entry in reviews.ratings(config)
+    ]
 
 
 def _deck(config: Config, today: date) -> dict[str, Any]:

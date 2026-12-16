@@ -12,11 +12,12 @@ from typing import Any, Protocol
 
 from claude_agent_sdk import McpSdkServerConfig, SdkMcpTool, create_sdk_mcp_server, tool
 
-from . import days, handles, papers, profiles, reviews
+from . import days, handles, papers, profiles, reviews, skills
 from .chats import Chat, now
 from .config import PLATFORMS, Config, ConfigError
 from .files import StudyFileError
-from .tutor_prompt import MOCK_TYPES, PAPER_GUIDE
+from .mock_types import MOCK_TYPES
+from .tutor_prompt import PAPER_GUIDE
 
 SERVER = "study"
 PREFIX = f"mcp__{SERVER}__"
@@ -62,6 +63,7 @@ def server(host: Callable[[], Host], kind: str) -> McpSdkServerConfig:
 _NAMES = {
     False: [
         "add_cards",
+        "note_skill",
         "create_mock",
         "add_paper",
         "show_figure",
@@ -77,7 +79,11 @@ _CARD = {
     "type": "object",
     "properties": {
         "track": {"type": "string", "description": "Short subject name, such as nlp, math or dsa."},
-        "topic": {"type": "string", "description": "A few words naming the idea."},
+        "topic": {
+            "type": "string",
+            "description": "The skill it checks, in a few words, such as KV cache: as the skill "
+            "map in the snapshot names it, when it is there.",
+        },
         "question": {
             "type": "string",
             "description": "One clear question with one answer, that takes recall and thought "
@@ -119,6 +125,61 @@ def _tools(host: Callable[[], Host]) -> list[SdkMcpTool[Any]]:
         current.show({"kind": "cards", "at": now(), "cards": cards})
         ids = ", ".join(card["id"] for card in added)
         return _reply(f"Added {ids}. The learner sees them in the chat and can remove any.")
+
+    @tool(
+        "note_skill",
+        "Note how the learner did on a skill, for their skill map on Progress: each time they "
+        "answer a question that checks one, and when you teach one without checking it. The "
+        "learner sees each note as it is made.",
+        {
+            "type": "object",
+            "properties": {
+                "skill": {
+                    "type": "string",
+                    "description": "The skill in a few words, such as KV cache: as the skill map "
+                    "in the snapshot names it, when it is the same idea.",
+                },
+                "verdict": {
+                    "type": "string",
+                    "enum": list(skills.VERDICTS),
+                    "description": "strong: right, without help. shaky: partly right, vague, or "
+                    "it needed a hint. gap: they didn't know, or it was wrong. studied: you "
+                    "taught it but haven't checked it yet.",
+                },
+                "note": {
+                    "type": "string",
+                    "description": "One sentence to the learner: what they showed and what was "
+                    "missing. Write math as $...$.",
+                },
+                "unit": {
+                    "type": "string",
+                    "description": "The plan item the skill belongs to, by its code (such as "
+                    "C1-K2) or title. Leave it out for the item this chat was started for.",
+                },
+                "track": {
+                    "type": "string",
+                    "description": "Short subject name, as on cards, such as nlp, math or dsa.",
+                },
+            },
+            "required": ["skill", "verdict", "note"],
+        },
+    )
+    async def note_skill(args: dict[str, Any]) -> dict[str, Any]:
+        current = host()
+        name = " ".join(_text(args["skill"]).split())
+        verdict = str(args["verdict"]).strip().lower()
+        filed = await asyncio.to_thread(
+            skills.note,
+            current.config,
+            current.chat,
+            name,
+            verdict,
+            _text(args["note"]),
+            _text(args.get("unit", "")),
+            _text(args.get("track", "")),
+        )
+        current.show({"kind": "step", "text": f"Noted on your skill map: {name}, {verdict}"})
+        return _reply(f"Noted under {filed}." if filed else "Noted.")
 
     @tool(
         "create_mock",
@@ -430,6 +491,7 @@ def _tools(host: Callable[[], Host]) -> list[SdkMcpTool[Any]]:
 
     specs = (
         add_cards,
+        note_skill,
         create_mock,
         add_paper,
         show_figure,
@@ -459,6 +521,7 @@ def _safe(spec: SdkMcpTool[Any]) -> SdkMcpTool[Any]:
             papers.PaperError,
             days.PlanError,
             handles.HandleError,
+            skills.SkillError,
         ) as exc:
             return _reply(str(exc), error=True)
 

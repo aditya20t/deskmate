@@ -13,10 +13,9 @@ from . import profiles
 from .cards import Card, next_schedule, parse_deck
 from .config import Config, LaneConfig
 from .files import StudyFileError, read_text
-from .plan import Group, Item, SectionNotFound, parse_plan
+from .plan import Group, Item, SectionNotFound, parse_plan, plain
 
 _LINK = re.compile(r"\]\((https?://[^\s)]+)\)")
-_MARKDOWN_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
 
 
 def review_summary(config: Config, day: date) -> dict[str, Any]:
@@ -134,14 +133,15 @@ def _solved(item: Item, solved: frozenset[str]) -> bool:
 def _solved_note(lane: LaneConfig, items: list[Item]) -> str:
     if not items:
         return ""
-    names = [item.code or _MARKDOWN_LINK.sub(r"\1", item.title) for item in items]
+    names = [item.code or plain(item.title) for item in items]
     sites = {key.split("/")[0] for item in items for key in _problems(item)}
     where = profiles.site_name(sites.pop()) if len(sites) == 1 else "your coding profiles"
     verb = "is" if len(names) == 1 else "are"
-    return f"{_join(names)} {verb} solved on {where} but not ticked in {lane.file.name} yet."
+    return f"{join_names(names)} {verb} solved on {where} but not ticked in {lane.file.name} yet."
 
 
-def _join(names: list[str]) -> str:
+def join_names(names: list[str]) -> str:
+    """Names as a phrase: "A", "A and B" or "A, B and C"."""
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 

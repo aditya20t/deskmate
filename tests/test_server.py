@@ -277,11 +277,13 @@ def test_the_tutor_runs_on_whichever_app_is_installed_until_one_is_chosen(home, 
     assert apps.chosen(config) == "claude"
 
 
-def test_a_rating_keeps_the_typed_answer(client, home):
+def test_a_rating_keeps_the_typed_answer_and_the_card_topic(client, home):
     body = {"seen": "Box: 1 | Due: 2026-11-22", "correct": False, "answer": " about 1 "}
     client.post("/api/review/C1", json=body)
     entry = json.loads((home / ".deskmate" / "reviews.jsonl").read_text().splitlines()[-1])
     assert (entry["card"], entry["result"], entry["answer"]) == ("C1", "missed", "about 1")
+    # the topic is the skill the card checks, kept for the skill map once the card is gone
+    assert (entry["track"], entry["topic"]) == ("math", "first")
 
 
 def test_checking_an_answer_compares_it_with_the_card(client, monkeypatch):
@@ -391,7 +393,7 @@ def test_progress_counts_each_kind_of_study(client, home, monkeypatch):
             "score": 7,
         }
     ]
-    assert data["lanes"][0] == {"name": "DSA", "done": 1, "total": 3}
+    assert "lanes" not in data  # the skill map shows the plans
 
 
 def test_progress_reads_journal_notes_and_daily_logs(client, home):

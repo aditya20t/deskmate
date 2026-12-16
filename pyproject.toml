@@ -20,6 +20,7 @@ classifiers = [
 dependencies = [
     "claude-agent-sdk>=0.2",
     "fastapi>=0.115",
+    "fsrs>=6.3",
     "pypdfium2>=5.15.2",
     "pywhispercpp>=1.5.1",
     "tomlkit>=0.13",

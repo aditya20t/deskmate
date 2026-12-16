@@ -323,6 +323,84 @@ export interface ActivityDay {
   [log: string]: number | string;
 }
 
+/** How well a skill is known now: tested right lately, right but long ago, mixed, wrong, or
+ * studied and never tested. */
+export type SkillState = "solid" | "fading" | "shaky" | "gap" | "new";
+
+/** A unit of the plan: as its weakest tested skill, "new" when done or studied but never tested,
+ * and "none" when not started. */
+export type UnitState = SkillState | "none";
+
+/** One thing that showed how well a skill is known: a card answered, how an interview topic
+ * went, or what Buddy saw in a chat. */
+export interface SkillEvidence {
+  at: string;
+  source: "card" | "interview" | "chat";
+  verdict: "strong" | "shaky" | "gap" | "studied";
+  /** Where it happened, such as "Card C0014" or "Concept interview". */
+  what: string;
+  note: string;
+  link: string | null;
+}
+
+export interface Skill {
+  id: string;
+  name: string;
+  state: SkillState;
+  /** How many times it was tested: the evidence behind the state. */
+  checks: number;
+  /** The latest evidence behind the state, in a sentence. */
+  why: string;
+  /** The day of its newest evidence; null for a card never reviewed. */
+  last: string | null;
+  /** Newest first. */
+  evidence: SkillEvidence[];
+}
+
+/** One item of a plan, or a skill outside every plan, with the skills it covers. */
+export interface SkillUnit {
+  /** Unique on the map. */
+  key: string;
+  /** The plan item's lane and key, to study it; null outside a plan. */
+  lane: string | null;
+  item: string | null;
+  code: string;
+  title: string;
+  /** Done in the plan; null outside a plan. */
+  done: boolean | null;
+  state: UnitState;
+  skills: string[];
+}
+
+/** A heading of a plan, or a subject outside every plan. */
+export interface SkillGroup {
+  name: string;
+  units: SkillUnit[];
+}
+
+/** A lane of the plan, or the skills outside every plan (lane null). */
+export interface SkillArea {
+  name: string;
+  lane: string | null;
+  groups: SkillGroup[];
+}
+
+/** A skill whose state changed in the last seven days. */
+export interface SkillChange {
+  id: string;
+  from: SkillState;
+  to: SkillState;
+}
+
+export interface SkillMap {
+  /** The weakest skills, then plan items done but never checked, to practise next, and about
+   * how long that takes. */
+  next: { skills: string[]; units: string[]; minutes: number };
+  week: SkillChange[];
+  areas: SkillArea[];
+  skills: Skill[];
+}
+
 export interface ProgressData {
   today: string;
   days: ActivityDay[];
@@ -335,7 +413,6 @@ export interface ProgressData {
     missed30: number;
   };
   mocks: { id: string; title: string; type: MockType; date: string; score: number | null }[];
-  lanes: { name: string; done: number; total: number }[];
 }
 
 export type Platform = "leetcode" | "codeforces" | "atcoder";
@@ -491,6 +568,11 @@ export const api = {
   trendingPapers: () => request<FoundPaper[]>("/api/papers/trending"),
   readPaper: (slug: string) => request<{ id: string }>(`/api/papers/${slug}/read`, {}),
   progress: () => request<ProgressData>("/api/progress"),
+  skills: () => request<SkillMap>("/api/skills"),
+  /** A chat with Buddy that asks fresh questions on these skills and plan items (by their key on
+   * the map), and notes how each goes. */
+  practise: (choice: { skills?: string[]; units?: string[] }) =>
+    request<{ chat: string }>("/api/skills/practise", choice),
   coding: (refresh = false) =>
     request<{ profiles: CodingProfile[] }>(`/api/progress/coding${refresh ? "?refresh=true" : ""}`),
   saveCoding: (handles: Handles) =>

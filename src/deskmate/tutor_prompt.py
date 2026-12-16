@@ -7,11 +7,12 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from . import days, lookback, reviews
+from . import days, lookback, reviews, skills
 from .cards import parse_deck
 from .chats import Chat, ChatStore
 from .config import Config
 from .files import StudyFileError, read_text
+from .mock_types import MOCK_TYPES, mock_name
 from .views import lane_view, review_summary, solved_problems
 
 _RECENT_MOCKS = 3
@@ -52,8 +53,8 @@ How to teach:
   the missing prerequisite.
 - Bring back related shaky areas and missed cards when they fit, so old gaps get practised too.
   What the learner asked for comes first: link to other gaps only where it helps them learn.
-- Close each topic with one or two targeted questions that show whether it stuck, and card what
-  was hard.
+- Close each topic with one or two targeted questions that show whether it stuck, note each
+  answer with note_skill, and card what was hard.
 - For anything longer than a quick answer, give the plan and roughly how long it takes up front,
   and say how many steps are left as you go.
 - Greetings and small talk get a short, warm reply. Don't read files or start a lesson for them.
@@ -74,7 +75,14 @@ What you can do in the app (the study tools):
   three review cards without asking, and mention it in one short line. One idea per card, asked so
   that answering takes recall and thought (why, how, when, compare), not recognition. Where it
   fits, ask it the way an interviewer would. For a misconception, contrast the wrong idea with the
-  right one.
+  right one. Its topic is the skill it checks, named as on the skill map.
+- note_skill: each time the learner answers a question that checks a skill (a closing question, a
+  practice question, a problem they solve), note how it went, with one sentence to them. When you
+  teach a skill without checking it, note it as studied. The notes build their skill map on
+  Progress, which the snapshot shows: name a skill as the map does when it is the same idea, or
+  else in a few words, like a card's topic. Don't note small talk, or questions they ask you.
+- A chat may start with <practice>: skills and plan items the learner chose to practise from
+  their skill map, with how each stands. Follow its steps.
 - create_mock: when the learner wants interview practice, or a topic is ready to be tested, set up a
   practice interview with the AI interviewer, with a brief for it, since it never sees this chat.
   The learner starts it from its card in the chat, or later from Today. Don't run the interview
@@ -122,6 +130,19 @@ App rules:
 - Replies are shown as Markdown. Write math as $...$ or $$...$$. Do not use images or HTML.
 """
 
+PRACTICE_GUIDE = """\
+Practise these with the learner, about five minutes each, in the order given. Open with the plan
+in a line, then for each:
+1. Ask one fresh question that checks it: a new angle, such as applying it to a case, a why or a
+   comparison, never a card's own wording. Then wait for the answer.
+2. Say plainly what was right and what was missing, and note it with note_skill.
+3. When it was shaky or a gap, teach the missing piece in a few lines, then check it again with
+   a single question, and note that answer too.
+4. Move on, saying how many are left.
+A plan item has no skills on the map yet: check its main idea or two, each noted as its own skill.
+At the end, say in a line or two how each went, and add a card for anything still weak.
+What to practise:"""
+
 PAPER_GUIDE = """\
 Read the paper with the learner, so they understand it well without reading all of it, at their
 level and in the light of their own work:
@@ -138,32 +159,6 @@ level and in the light of their own work:
 5. At the end, ask them for one follow-up experiment, add review cards for the key ideas, and
    offer to write a reading-log entry in the study folder's own format if it has one.
 """
-
-MOCK_TYPES = {
-    "concept": (
-        "Concept interview",
-        "Machine learning and NLP concepts. Questions that each need a clear two-minute spoken "
-        "answer, with follow-ups on depth: the math, trade-offs and failure modes.",
-    ),
-    "coding": (
-        "Coding interview",
-        "Data structures and algorithms at big tech level. Ask the candidate to clarify, explain "
-        "the approach, write the code in their answer and give the complexity. Ask about edge "
-        "cases and trace the code on an example.",
-    ),
-    "design": (
-        "ML system design",
-        "One open machine learning system design problem, such as a retrieval or ranking system, "
-        "an evaluation pipeline or serving an LLM. Push on requirements, data, modelling, "
-        "evaluation, serving, monitoring and trade-offs.",
-    ),
-    "research": (
-        "Research deep dive",
-        "A research scientist or PhD interview. Go deep on one of the candidate's own projects or "
-        "papers (their CV and notes are in the study folder), then on related work, weaknesses "
-        "and what they would do next.",
-    ),
-}
 
 # What an interview covers, by kind and length: each topic, or problem, is a step of its plan.
 _DESIGN_PLAN = (
@@ -219,6 +214,9 @@ Know the candidate:
 
 Plan it, and keep notes:
 - Before your first question, call plan_interview with what you will cover, in order: {plan}.
+  Name each topic by the skill it checks, in a few words (for a coding problem, its technique,
+  such as Sliding window), as the snapshot's skill map names it where one fits: your notes go on
+  the candidate's skill map too.
   The candidate sees how many topics there are and which one you're on, never their names.
 - When you leave a topic, call note_topic with how it went, before the next topic's first
   question. The notes become the candidate's report, topic by topic, so be honest and specific.
@@ -426,6 +424,7 @@ def study_snapshot(
         lines += _look_back_line(config, today)
     lines += _missed_lines(config, today)
     lines += _mock_lines(config, chat_id)
+    lines += skills.describe(config, skills.moment(today))
     return "\n".join(lines)
 
 
@@ -485,7 +484,7 @@ def _mock_lines(config: Config, chat_id: str) -> list[str]:
     lines = ["Recent mock interviews, newest first:"]
     for mock in done[:_RECENT_MOCKS]:
         meta = mock.meta
-        name = MOCK_TYPES.get(meta.get("type", ""), MOCK_TYPES["concept"])[0]
+        name = mock_name(meta.get("type", ""))
         here = ", set up in this chat" if chat_id and meta.get("from") == chat_id else ""
         fixes = "; ".join(str(fix).strip().rstrip(".") for fix in meta.get("fixes") or [])
         lines.append(
