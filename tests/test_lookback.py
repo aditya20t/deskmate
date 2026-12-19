@@ -8,9 +8,6 @@ from deskmate.chats import Chat, ChatStore
 from deskmate.config import load_config
 
 CONFIG = """
-[deck]
-file = "cards.md"
-
 [[phases]]
 name = "Cycle 1"
 start = 2026-11-30
@@ -27,7 +24,6 @@ end = 2026-12-27
 def home(tmp_path):
     (tmp_path / ".deskmate").mkdir()
     (tmp_path / ".deskmate" / "config.toml").write_text(CONFIG)
-    (tmp_path / "cards.md").write_text("# Deck\n")
     return tmp_path
 
 
@@ -79,7 +75,7 @@ def test_it_continues_until_the_learner_has_talked_it_through(home):
 
 
 def test_no_cycles_no_look_back(home):
-    (home / ".deskmate" / "config.toml").write_text('[deck]\nfile = "cards.md"\n')
+    (home / ".deskmate" / "config.toml").write_text("")
     assert lookback.due(config(home), date(2026, 12, 13), []) is None
 
 
@@ -106,7 +102,7 @@ def test_the_tutor_gets_the_cycle_in_numbers(home):
         "Studied on 3 of the 12 days so far: Tue 12-01, Wed 12-02, Tue 12-08.",
         "Longest stretch without study: 5 days, Thu 12-03 to Mon 12-07.",
         "Day plans: 2 made, 1 fully done; 1 of 3 items done.",
-        "Reviews: 3 cards rated, 2 right and 1 missed.",
+        "Review: 3 topics, 2 known and 1 shaky or a gap.",
         "Mock interviews finished: Attention (6/10).",
     ]
     after = lookback.describe(config(home), "Cycle 1", date(2026, 12, 15))

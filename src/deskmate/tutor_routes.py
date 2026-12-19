@@ -11,7 +11,6 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, StringConstraints
 
-from . import reviews
 from .chats import Chat
 from .live import Streams
 from .tutor import END_MOCK, ChatNotFound, Tutor, TutorError
@@ -27,13 +26,9 @@ class Voice(BaseModel):
     fillers: int = Field(ge=0, le=10_000)
 
 
-CardId = Annotated[str, StringConstraints(min_length=1, max_length=40)]
-
-
 class NewChat(BaseModel):
     text: Text
     continues: str = ""  # an imported chat to carry on from
-    cards: list[CardId] = Field(default=[], max_length=50)  # just missed in Review, to go over
     check_in: bool = False  # planning the day, from Today
     title: str = ""  # a name for the chat, when the app wrote its first message
     prompted: bool = False  # the app wrote the text, from a button, so it isn't study on its own
@@ -80,8 +75,6 @@ def tutor_router(tutor: Tutor, streams: Streams) -> APIRouter:
         if message.continues:
             _find(tutor, message.continues)
             meta["continues"] = message.continues
-        if message.cards:
-            meta["cards"] = list(dict.fromkeys(message.cards))
         if message.check_in:
             meta["checkIn"] = True
         if message.look_back:
@@ -134,13 +127,6 @@ def tutor_router(tutor: Tutor, streams: Streams) -> APIRouter:
     async def answer_change(chat_id: str, change_id: str, answer: Answer) -> dict[str, bool]:
         _act(lambda: tutor.answer(chat_id, change_id, answer.allow))
         return {"ok": True}
-
-    @router.post("/chats/{chat_id}/cards/{card_id}/remove")
-    async def remove_card(chat_id: str, card_id: str) -> dict[str, Any]:
-        try:
-            return _view(tutor, _act(lambda: tutor.remove_card(chat_id, card_id)))
-        except reviews.ReviewConflict as exc:
-            raise HTTPException(409, str(exc)) from None
 
     @router.post("/chats/{chat_id}/stop")
     async def stop_reply(chat_id: str) -> dict[str, bool]:
@@ -234,12 +220,14 @@ def _interview(meta: dict[str, Any]) -> dict[str, Any]:
 
 def _linked(tutor: Tutor, chat: Chat) -> list[dict[str, Any]]:
     """The messages, with each mock interview card showing where that interview is now:
-    a card made when it was set up would otherwise say "ready" for ever."""
+    a card made when it was set up would otherwise say "ready" for ever. Review cards, from
+    versions that had a deck, are left out."""
     messages = []
     for message in chat.messages:
         parts = message.get("parts")
-        if parts and any(part["kind"] == "mock" for part in parts):
-            message = message | {"parts": [_mock_now(tutor, part) for part in parts]}
+        if parts and any(part["kind"] in ("mock", "cards") for part in parts):
+            kept = [_mock_now(tutor, part) for part in parts if part["kind"] != "cards"]
+            message = message | {"parts": kept}
         messages.append(message)
     return messages
 
@@ -263,4 +251,5 @@ _PUBLIC = (
     *("paper", "title"),  # a paper chat's
     "checkIn",  # planning the day
     "lookBack",  # looking back at a cycle
+    "review",  # a review's topics, and how each went
 )

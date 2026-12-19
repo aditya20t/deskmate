@@ -1,20 +1,26 @@
 """The skill map: how well the learner knows each skill, from what the app has seen.
 
 A skill is one idea the learner can be checked on, named in a few words, such as "KV cache".
-Three kinds of check show how well it is known, and each names its skill the same way:
-- review cards, whose topic is the skill they test: right is strong, missed is a gap;
-- practice interviews, where the interviewer notes each topic as strong, shaky or a gap;
-- Buddy's notes from study chats (the note_skill tool), kept in .deskmate/skills.jsonl. A note
-  can also say a skill was studied without being checked.
+Three kinds of check show how well it is known, each strong, shaky or a gap:
+- reviews, where Buddy asks one question on each topic that is due (see review.py);
+- study chats, where Buddy notes how the learner did on a skill (the note_skill tool), or that a
+  skill was studied without being checked;
+- practice interviews, where the interviewer notes each topic.
+The first two are kept in .deskmate/skills.jsonl, and the last with its interview.
 
 A skill's state comes from its checks: solid, fading (solid, but by the FSRS memory model likely
 slipping by now), shaky, a gap, or new when it was never checked.
 
+Review only asks about what the learner has studied. A skill counts as studied once it came up in
+a study chat or a review, was strong in an interview, or belongs to a plan item that is done or
+was studied with Buddy. One that an interview found weak before that is something to learn first,
+and so is one the learner says they haven't studied.
+
 A skill named like a plan item belongs to that item. Any other skill belongs to the items its
-checks came from: a chat started for an item, the cards added in that chat, interviews set up
-from it, and notes Buddy made about an item. So a chat on self-attention that finds a gap in the
-KV cache files it under the KV cache item, when the plan has one. Skills that belong to no item
-show outside the plan, by subject.
+checks came from: a chat started for an item, interviews set up from it, and notes Buddy made
+about an item. So a chat on self-attention that finds a gap in the KV cache files it under the KV
+cache item, when the plan has one. Skills that belong to no item show outside the plan, by
+subject.
 """
 
 from __future__ import annotations
@@ -23,15 +29,12 @@ import json
 import re
 import threading
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from datetime import date, datetime, timedelta
+from typing import Any, Literal
 
-from fsrs import Card as Memory
-from fsrs import Rating, Scheduler
-
-from . import reviews
-from .cards import Deck, parse_deck
+from . import memory
 from .chats import Chat, ChatStore, now
 from .config import Config, LaneConfig
 from .files import StudyFileError, read_text
@@ -39,23 +42,18 @@ from .mock_types import mock_name
 from .plan import Group, Item, SectionNotFound, label, plain
 from .views import item_done, plan_groups, solved_problems
 
-VERDICTS = ("strong", "shaky", "gap", "studied")
-CHECKED = ("strong", "shaky", "gap")
-WEAK = ("gap", "shaky", "fading")  # weakest first: what to practise
-NEXT_UP = 3  # how many things Next up offers at a time
-MINUTES_EACH = 5
+CHECKED = tuple(memory.RATINGS)  # strong, shaky, gap
+VERDICTS = (*CHECKED, "studied")
+UNSTUDIED, DROPPED = "unstudied", "dropped"  # why a skill is not asked about in Review
 NAME_LENGTH = 80
 _EVIDENCE_SHOWN = 20
 _NAMES_SHOWN = 25  # skill names per state in Buddy's snapshot
 _WEEK = timedelta(days=7)
-_QUOTE = 160
-_RATINGS = {"strong": Rating.Good, "shaky": Rating.Hard, "gap": Rating.Again}
-_CARD_VERDICTS = {"right": "strong", "partly": "shaky", "missed": "gap"}
-_MEMORY = Scheduler(enable_fuzzing=False)
 _SEPARATORS = re.compile(r"(?:[^\w+#]|_)+")
 _lock = threading.Lock()
 
 Unit = tuple[str, str]  # a plan item, by its lane's ID and its key
+Place = Literal["review", "learn", "out"]  # asked about in Review, to learn first, or neither
 
 
 class SkillError(Exception):
@@ -77,33 +75,40 @@ class Evidence:
     """One thing that showed how well a skill is known."""
 
     at: datetime
-    source: str  # "card", "interview" or "chat"
+    source: str  # "review", "interview" or "chat"
     verdict: str  # one of VERDICTS
-    what: str  # where it happened, such as "Card C0014"
-    said: str  # the check in a few words, to say why a skill is weak: "Missed card C0014"
+    what: str  # where it happened, such as "Concept interview"
+    said: str  # the check in a few words, to say why a skill is weak: "Shaky in your review"
     note: str
     link: str | None
+    chat: str = ""  # the chat or interview it happened in
+    question: str = ""  # what was asked, in a review
 
 
 @dataclass
-class _Skill:
+class Skill:
     id: str
     name: str
     track: str  # the subject, such as nlp; "" when nothing says
     evidence: list[Evidence] = field(default_factory=list)
-    cards: list[str] = field(default_factory=list)  # IDs of its cards in the deck
     units: set[Unit] = field(default_factory=set)
+    papers: set[str] = field(default_factory=set)  # papers it was studied in, by slug
+    lessons: list[tuple[datetime, str]] = field(default_factory=list)  # chats held to learn it
+    marks: list[tuple[datetime, str]] = field(default_factory=list)  # UNSTUDIED or DROPPED
 
 
 @dataclass(frozen=True)
-class _Status:
+class Status:
     state: str
     recall: float  # how likely the learner recalls it now, by FSRS; 0 when never checked
+    stability: float  # days until that chance falls to 90%; 0 when never checked
     checks: tuple[Evidence, ...]
+    place: Place
+    due: date | None  # the day Review asks about it next, when its place is there
 
 
-class _Plan:
-    """Every item of every lane, to find the one a chat, a card or a note was about."""
+class Plan:
+    """Every item of every lane, to find the one a chat or a note was about."""
 
     def __init__(self, config: Config) -> None:
         self.lanes: list[tuple[LaneConfig, list[Group]]] = []
@@ -162,7 +167,7 @@ def note(
         raise SkillError('Name the skill in a few words, such as "KV cache".')
     if verdict not in VERDICTS:
         raise SkillError(f"The verdict must be one of: {', '.join(VERDICTS)}.")
-    plan = _Plan(config)
+    plan = Plan(config)
     if unit.strip():
         found = plan.named(unit)
         if not found:
@@ -179,21 +184,21 @@ def note(
     entry |= {"chat": chat.id} | ({"track": track.strip()} if track.strip() else {})
     if where:
         entry["unit"] = plan.ref(where)
-    _append(config, entry)
+    if chat.meta.get("paper"):
+        entry["paper"] = chat.meta["paper"]
+    save(config, entry)
     if where is None:
         return ""
     item = plan.items[where]
     return item.code or plain(item.title)
 
 
-def skill_map(config: Config, when: datetime) -> dict[str, Any]:
-    """The plan item by item, how well each skill is known at ``when``, what changed in the
-    week before, and what to practise next."""
-    built = _build(config, when)
+def skill_map(built: Built, when: datetime) -> dict[str, Any]:
+    """The plan item by item, how well each skill is known at ``when``, and what changed in the
+    week before."""
     skills, status = built.skills, built.status
-    before = {key: _status(skill, when - _WEEK).state for key, skill in skills.items()}
+    before = {key: _status(skill, when - _WEEK, built).state for key, skill in skills.items()}
     return {
-        "next": _next_up(built),
         "week": _week(skills, status, before),
         "areas": built.areas,
         "skills": [
@@ -204,12 +209,18 @@ def skill_map(config: Config, when: datetime) -> dict[str, Any]:
 
 
 @dataclass(frozen=True)
-class _Built:
-    skills: dict[str, _Skill]
-    status: dict[str, _Status]
-    areas: list[dict[str, Any]]
+class Built:
+    """Every skill and how it stands, with the plan and the chats it was worked out from."""
 
-    def weakest_first(self, keys: Any) -> list[str]:
+    plan: Plan
+    chats: dict[str, Chat]  # by ID, newest first
+    solved: frozenset[str]
+    studied: frozenset[Unit]  # plan items studied in a chat started for them
+    skills: dict[str, Skill]
+    status: dict[str, Status] = field(default_factory=dict)
+    areas: list[dict[str, Any]] = field(default_factory=list)
+
+    def weakest_first(self, keys: Iterable[str]) -> list[str]:
         """Skills by state, weakest first, then least likely remembered."""
         return sorted(
             keys,
@@ -220,22 +231,32 @@ class _Built:
             ),
         )
 
+    def done(self, unit: Unit) -> bool:
+        return item_done(self.plan.items[unit], self.solved)
 
-def _build(config: Config, when: datetime) -> _Built:
+
+def build(config: Config, when: datetime) -> Built:
     chats = ChatStore(config.chats).list()
-    plan = _Plan(config)
-    skills = _gather(config, chats, plan)
-    status = {key: _status(skill, when) for key, skill in skills.items()}
-    return _Built(skills, status, _areas(config, plan, skills, status, _studied(chats, plan)))
+    plan = Plan(config)
+    built = Built(
+        plan=plan,
+        chats={chat.id: chat for chat in chats},
+        solved=solved_problems(config),
+        studied=frozenset(_studied(chats, plan)),
+        skills=_gather(config, chats, plan),
+    )
+    built.status.update({key: _status(skill, when, built) for key, skill in built.skills.items()})
+    built.areas.extend(_areas(built))
+    return built
 
 
-def describe(config: Config, when: datetime) -> list[str]:
+def describe(built: Built, when: datetime) -> list[str]:
     """The skill map in a few lines, for Buddy: how each skill stands, so it can bring back the
-    weak ones and name skills the same way when it notes one or adds a card."""
-    data = skill_map(config, when)
+    weak ones and name skills the same way when it notes one."""
+    data = skill_map(built, when)
     if not data["skills"]:
         return []
-    lines = ["Skill map, from cards, interviews and your notes (reuse these names):"]
+    lines = ["Skill map, from reviews, interviews and your notes (reuse these names):"]
     for state, heading in _HEADINGS:
         names = [skill["name"] for skill in data["skills"] if skill["state"] == state]
         if names:
@@ -261,93 +282,23 @@ _HEADINGS = (
 )
 
 
-@dataclass(frozen=True)
-class Practice:
-    """What a practice chat covers: skills by ID and plan items by unit key, with their names."""
-
-    skills: list[str]
-    units: list[str]
-    names: list[str]
-
-
-def practice(
-    config: Config, when: datetime, skill_ids: list[str], unit_keys: list[str]
-) -> Practice:
-    """The skills and plan items of these that are on the map: the skills in Next up's order,
-    weakest first, then the items in the plan's order."""
-    built = _build(config, when)
-    chosen = built.weakest_first({key for key in skill_ids if key in built.skills})
-    wanted = set(unit_keys)
-    items = [unit for unit in _units(built.areas) if unit["lane"] and unit["key"] in wanted]
-    names = [built.skills[key].name for key in chosen] + [unit["title"] for unit in items]
-    return Practice(chosen, [unit["key"] for unit in items], names)
-
-
-def practice_brief(config: Config, when: datetime, chosen: dict[str, Any]) -> str:
-    """What Buddy needs to know to practise these: each skill's state and recent checks, its
-    cards (so the questions can be new), and each plan item's details."""
-    data = skill_map(config, when)
-    found = {skill["id"]: skill for skill in data["skills"]}
-    units = {unit["key"]: unit for unit in _units(data["areas"])}
-    deck = _deck(config)
-    blocks = []
-    for key in chosen.get("skills") or []:
-        skill = found.get(key)
-        if skill is None:
-            continue
-        checks = f"{skill['checks']} {'check' if skill['checks'] == 1 else 'checks'}"
-        lines = [
-            f"- {skill['name']}: {_STATE_WORDS[skill['state']]}, from {checks}. {skill['why']}"
-        ]
-        lines += [
-            f"  - {item['at']}, {item['what']}: {item['verdict']}."
-            + (f" {item['note']}" if item["note"] else "")
-            for item in skill["evidence"][:4]
-        ]
-        cards = [card for card in deck.cards if skill_id(card.topic) == key]
-        lines += [f"  - Its card {card.id} asks: {_quote(card.question)}" for card in cards[:3]]
-        blocks.append("\n".join(lines))
-    plan = _Plan(config)
-    for key in chosen.get("units") or []:
-        unit = units.get(key)
-        item = plan.items.get((unit["lane"], unit["item"])) if unit else None
-        if unit is None or item is None:
-            continue
-        name = label(item)
-        detail = f" ({plain(item.detail)})" if item.detail else ""
-        blocks.append(
-            f"- Plan item {name}{detail}: done, never checked. Note what you check here with "
-            f'unit "{item.code or plain(item.title)}".'
-        )
-    return "\n".join(blocks)
-
-
-_STATE_WORDS = {
-    "gap": "a gap",
-    "shaky": "shaky",
-    "fading": "fading",
-    "new": "not checked yet",
-    "solid": "solid",
-}
-
-
-def _gather(config: Config, chats: list[Chat], plan: _Plan) -> dict[str, _Skill]:
+def _gather(config: Config, chats: list[Chat], plan: Plan) -> dict[str, Skill]:
     """Every skill, with the evidence on it and the plan items it belongs to."""
-    skills: dict[str, _Skill] = {}
+    skills: dict[str, Skill] = {}
     by_id = {chat.id: chat for chat in chats}
 
-    def add(name: str, track: str) -> _Skill | None:
+    def add(name: str, track: str) -> Skill | None:
         key = skill_id(name)
-        if not key or key == "general":  # a card written without a topic says nothing
+        if not key:
             return None
         skill = skills.get(key)
         if skill is None:
-            skill = skills[key] = _Skill(key, " ".join(name.split()), track.strip())
+            skill = skills[key] = Skill(key, " ".join(name.split()), track.strip())
         elif not skill.track:
             skill.track = track.strip()
         return skill
 
-    for entry in _log(config):
+    for entry in log(config):
         skill = add(entry["skill"], str(entry.get("track") or ""))
         if skill is None:
             continue
@@ -355,23 +306,41 @@ def _gather(config: Config, chats: list[Chat], plan: _Plan) -> dict[str, _Skill]
         unit = plan.find(entry.get("unit"))
         if unit:
             skill.units.add(unit)
+        paper = entry.get("paper") or (chat.meta.get("paper") if chat else None)
+        if paper:
+            skill.papers.add(str(paper))
         verdict = entry["verdict"]
+        if verdict in (UNSTUDIED, DROPPED):
+            skill.marks.append((entry["at"], verdict))
+            continue
+        review = entry.get("topic") is not None
         skill.evidence.append(
             Evidence(
                 at=entry["at"],
-                source="chat",
+                source="review" if review else "chat",
                 verdict=verdict,
-                what=chat.title if chat else "A chat with Buddy",
-                said=f"{verdict.capitalize()} when Buddy checked it",
+                what="Review" if review else chat.title if chat else "A chat with Buddy",
+                said=f"{verdict.capitalize()} "
+                + ("in your review" if review else "when Buddy checked it"),
                 note=str(entry.get("note") or ""),
-                link=f"/buddy/{chat.id}" if chat else None,
+                link=_chat_link(chat),
+                chat=chat.id if chat else "",
+                question=str(entry.get("question") or ""),
             )
         )
 
     for chat in chats:
+        about = chat.meta.get("skill")
+        said = last_said(chat)
+        if isinstance(about, dict) and said:
+            skill = add(str(about.get("name") or ""), "")
+            if skill is not None:
+                skill.lessons.append((said, chat.id))
+
+    for chat in chats:
         if chat.kind != "mock" or chat.meta.get("state") != "done":
             continue  # the interviewer's notes stay hidden until the interview is over
-        at = _time(chat.meta.get("finished")) or _time(chat.updated)
+        at = read_time(chat.meta.get("finished")) or read_time(chat.updated)
         if at is None:
             continue
         units = _chat_units(chat, by_id, plan)
@@ -393,37 +362,9 @@ def _gather(config: Config, chats: list[Chat], plan: _Plan) -> dict[str, _Skill]
                     said=f"{verdict.capitalize()} in your {name.lower()}",
                     note=str(topic.get("note") or ""),
                     link=f"/interviews/{chat.id}",
+                    chat=chat.id,
                 )
             )
-
-    deck = _deck(config)
-    added = _cards_added(chats)
-    for card in deck.cards:
-        skill = add(card.topic, card.track)
-        if skill is not None:
-            skill.cards.append(card.id)
-            skill.units |= _chat_units(added.get(card.id), by_id, plan)
-    for entry in reviews.ratings(config):
-        card = deck.find(entry["card"])
-        topic = card.topic if card else str(entry.get("topic") or "")
-        skill = add(topic, card.track if card else str(entry.get("track") or ""))
-        at = _time(entry["at"])
-        if skill is None or at is None:
-            continue  # a card taken out of the deck before ratings kept their topic
-        right = entry["result"] == "right"
-        answer = " ".join(str(entry.get("answer") or "").split())
-        skill.evidence.append(
-            Evidence(
-                at=at,
-                source="card",
-                verdict=_CARD_VERDICTS.get(entry["result"], "gap"),
-                what=f"Card {entry['card']}",
-                said=f"{'Partly right on' if entry['result'] == 'partly' else 'Missed'} card "
-                f"{entry['card']}",
-                note=f"You answered: {_quote(answer)}" if answer and not right else "",
-                link=None,
-            )
-        )
 
     for skill in skills.values():
         skill.evidence.sort(key=lambda evidence: evidence.at)
@@ -431,9 +372,7 @@ def _gather(config: Config, chats: list[Chat], plan: _Plan) -> dict[str, _Skill]
     return skills
 
 
-def _chat_units(
-    chat: Chat | None, by_id: dict[str, Chat], plan: _Plan, depth: int = 0
-) -> set[Unit]:
+def _chat_units(chat: Chat | None, by_id: dict[str, Chat], plan: Plan, depth: int = 0) -> set[Unit]:
     """The plan item a chat is about: the one it was started for, or the one of the chat it came
     from (an interview set up in it, going over an interview, or carrying it on)."""
     if chat is None or depth > 3:
@@ -448,92 +387,112 @@ def _chat_units(
     return set()
 
 
-def _cards_added(chats: list[Chat]) -> dict[str, Chat]:
-    """The chat each card was added in and kept, newest first if an ID was used twice."""
-    added: dict[str, Chat] = {}
-    for chat in chats:
-        for message in chat.messages:
-            for part in message.get("parts") or []:
-                if part.get("kind") != "cards":
-                    continue
-                for card in part.get("cards") or []:
-                    if not card.get("removed"):
-                        added.setdefault(str(card.get("id")), chat)
-    return added
+def _chat_link(chat: Chat | None) -> str | None:
+    if chat is None:
+        return None
+    return f"/review/{chat.id}" if chat.kind == "review" else f"/buddy/{chat.id}"
 
 
-def _studied(chats: list[Chat], plan: _Plan) -> set[Unit]:
+def last_said(chat: Chat) -> datetime | None:
+    """When the learner last wrote something of their own in the chat, if they ever did."""
+    times = [
+        read_time(message.get("at")) or read_time(chat.updated)
+        for message in chat.messages
+        if message["role"] == "learner" and not message.get("prompted")
+    ]
+    return max((at for at in times if at), default=None)
+
+
+def _studied(chats: list[Chat], plan: Plan) -> set[Unit]:
     """Plan items the learner studied in a chat started for them."""
     found = set()
     for chat in chats:
         unit = plan.find(chat.meta.get("item"))
-        said = any(
-            message["role"] == "learner" and not message.get("prompted")
-            for message in chat.messages
-        )
-        if unit and said:
+        if unit and last_said(chat):
             found.add(unit)
     return found
 
 
-def _status(skill: _Skill, when: datetime) -> _Status:
+def _status(skill: Skill, when: datetime, built: Built) -> Status:
     """How well the skill is known at ``when``, from the checks made by then.
 
     The latest check decides, with the one or two before it: a gap after a right answer is
     shaky, and so is a right answer straight after a weak one. A right answer after another
     stays solid while FSRS says it is likely remembered, then it is fading."""
     checks = tuple(e for e in skill.evidence if e.verdict in CHECKED and e.at <= when)
+    place, since = _place(skill, when, built)
+    # Never asked about on the day it was studied.
+    rested = since.astimezone(when.tzinfo).date() + timedelta(days=1) if since else when.date()
     if not checks:
-        return _Status("new", 0.0, ())
-    memory = Memory()
-    for check in checks:
-        memory, _ = _MEMORY.review_card(memory, _RATINGS[check.verdict], check.at.astimezone(UTC))
-    recall = _MEMORY.get_card_retrievability(memory, when.astimezone(UTC))
+        return Status("new", 0.0, 0.0, (), place, rested if place == "review" else None)
+    kept = memory.after((check.at, check.verdict) for check in checks)
+    recall = memory.chance(kept, when)
     verdicts = [check.verdict for check in checks]
     if verdicts[-1] == "gap":
         state = "shaky" if "strong" in verdicts[-3:-1] else "gap"
     elif verdicts[-1] == "shaky" or verdicts[-2:-1] in (["gap"], ["shaky"]):
         state = "shaky"
     else:
-        state = "solid" if recall >= _MEMORY.desired_retention else "fading"
-    return _Status(state, recall, checks)
+        state = "solid" if recall >= memory.RETENTION else "fading"
+    due = None
+    if place == "review":
+        due = max(memory.due(kept, when), rested) if since else memory.due(kept, when)
+    return Status(state, recall, kept.stability or 0.0, checks, place, due)
 
 
-def _why(skill: _Skill, status: _Status, when: datetime) -> str:
+def _place(skill: Skill, when: datetime, built: Built) -> tuple[Place, datetime | None]:
+    """Whether Review asks about the skill at ``when``, and when it was last studied, if that is
+    known. What the learner said about it stands until they study it again."""
+    marks = [mark for mark in skill.marks if mark[0] <= when]
+    marked, mark = max(marks, default=(None, ""))
+    evidence = [e for e in skill.evidence if e.at <= when and (marked is None or e.at > marked)]
+    studied = [e.at for e in evidence if e.source != "interview" or e.verdict == "strong"]
+    studied += [at for at, _ in skill.lessons if at <= when and (marked is None or at > marked)]
+    if studied:
+        return "review", max(studied)
+    if marked is None and any(unit in built.studied or built.done(unit) for unit in skill.units):
+        return "review", None
+    return ("learn" if evidence or mark == UNSTUDIED else "out"), None
+
+
+def why(skill: Skill, status: Status, when: datetime) -> str:
     """The evidence behind a skill's state, in a sentence or two."""
     checks = status.checks
     if not checks:
-        studied = [e for e in skill.evidence if e.verdict == "studied"]
+        if status.place == "learn":
+            return "You said you haven't studied it yet."
+        if status.place == "out":
+            return "Left out of Review, as you asked."
+        studied = [e.at for e in skill.evidence] + [at for at, _ in skill.lessons]
         if studied:
-            return f"Studied {_ago(studied[-1].at, when)}, not checked yet."
-        if skill.cards:
-            return f"Card {skill.cards[0]} is in your deck, not reviewed yet."
+            return f"Studied {ago(max(studied), when)}, not checked yet."
         return "Not checked yet."
     last = checks[-1]
     if status.state == "solid":
         if len(checks) == 1:
-            return f"Right {_ago(last.at, when)}, its only check so far."
+            return f"Right {ago(last.at, when)}, its only check so far."
         right = sum(check.verdict == "strong" for check in checks)
-        return f"Right in {right} of {len(checks)} checks, the last {_ago(last.at, when)}."
+        return f"Right in {right} of {len(checks)} checks, the last {ago(last.at, when)}."
     if status.state == "fading":
-        return f"Right {_ago(last.at, when)} and not checked since, so it's likely slipping."
+        return f"Right {ago(last.at, when)} and not checked since, so it's likely slipping."
     if last.verdict == "strong":
         return (
-            f"Right {_ago(last.at, when)}, but not the check before. One more right answer makes "
+            f"Right {ago(last.at, when)}, but not the check before. One more right answer makes "
             "it solid."
         )
     weak = next(check for check in reversed(checks) if check.verdict != "strong")
-    return f"{weak.said} {_ago(weak.at, when)}." + (f" {weak.note}" if weak.note else "")
+    return f"{weak.said} {ago(weak.at, when)}." + (f" {weak.note}" if weak.note else "")
 
 
-def _skill_view(skill: _Skill, status: _Status, when: datetime) -> dict[str, Any]:
+def _skill_view(skill: Skill, status: Status, when: datetime) -> dict[str, Any]:
     shown = skill.evidence[::-1][:_EVIDENCE_SHOWN]
     return {
         "id": skill.id,
         "name": skill.name,
         "state": status.state,
+        "place": status.place,
         "checks": len(status.checks),
-        "why": _why(skill, status, when),
+        "why": why(skill, status, when),
         "last": _day(skill.evidence[-1].at) if skill.evidence else None,
         "evidence": [
             {
@@ -549,15 +508,9 @@ def _skill_view(skill: _Skill, status: _Status, when: datetime) -> dict[str, Any
     }
 
 
-def _areas(
-    config: Config,
-    plan: _Plan,
-    skills: dict[str, _Skill],
-    status: dict[str, _Status],
-    studied: set[Unit],
-) -> list[dict[str, Any]]:
+def _areas(built: Built) -> list[dict[str, Any]]:
     """Each lane's items in plan order, by group, then the skills outside every plan."""
-    solved = solved_problems(config)
+    plan, skills, status = built.plan, built.skills, built.status
     on: dict[Unit, list[str]] = defaultdict(list)
     for skill in sorted(skills.values(), key=lambda skill: skill.name.casefold()):
         for unit in skill.units:
@@ -569,8 +522,8 @@ def _areas(
             units = []
             for item in group.items:
                 ids = on.get((lane.id, item.key), [])
-                done = item_done(item, solved)
-                started = done or (lane.id, item.key) in studied or bool(ids)
+                done = item_done(item, built.solved)
+                started = done or (lane.id, item.key) in built.studied or bool(ids)
                 units.append(
                     {
                         "key": f"{lane.id}:{item.key}",
@@ -586,7 +539,7 @@ def _areas(
             if units:
                 shown.append({"name": group.name, "units": units})
         areas.append({"name": lane.name, "lane": lane.id, "groups": shown})
-    outside: dict[str, list[_Skill]] = defaultdict(list)
+    outside: dict[str, list[Skill]] = defaultdict(list)
     for skill in skills.values():
         if not skill.units:
             outside[skill.track.casefold()].append(skill)
@@ -627,25 +580,8 @@ def _rank(state: str) -> int:
     return ("gap", "shaky", "fading", "new", "solid").index(state)
 
 
-def _next_up(built: _Built) -> dict[str, Any]:
-    """The weakest skills, least likely remembered first. When fewer than NEXT_UP are weak,
-    plan items done but never checked fill the rest, earliest in the plan first."""
-    weak_keys = (key for key, status in built.status.items() if status.state in WEAK)
-    weak = built.weakest_first(weak_keys)[:NEXT_UP]
-    units: list[str] = []
-    titles: set[str] = set()
-    for unit in _units(built.areas):
-        if len(weak) + len(units) >= NEXT_UP:
-            break
-        title = unit["title"].casefold()
-        if unit["done"] and unit["state"] == "new" and title not in titles:
-            units.append(unit["key"])
-            titles.add(title)
-    return {"skills": weak, "units": units, "minutes": MINUTES_EACH * (len(weak) + len(units))}
-
-
 def _week(
-    skills: dict[str, _Skill], status: dict[str, _Status], before: dict[str, str]
+    skills: dict[str, Skill], status: dict[str, Status], before: dict[str, str]
 ) -> list[dict[str, str]]:
     """Skills that got solid, started fading, or turned out weak in the last seven days."""
     changes = []
@@ -660,38 +596,32 @@ def _week(
     return changes
 
 
-def _units(areas: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [unit for area in areas for group in area["groups"] for unit in group["units"]]
-
-
-def _deck(config: Config) -> Deck:
-    try:
-        return parse_deck(read_text(config.deck.path))
-    except StudyFileError:
-        return Deck([], [], [])
-
-
-def _log(config: Config) -> list[dict[str, Any]]:
-    """Buddy's notes, each with its time read; a line that can't be read is skipped."""
+def log(config: Config) -> list[dict[str, Any]]:
+    """Buddy's notes, oldest first, each with its time read. A line that can't be read is skipped,
+    and so is a review's note on a topic that it noted again later."""
     try:
         lines = config.skill_log.read_text(encoding="utf-8").splitlines()
     except OSError:
         return []
-    notes = []
-    for line in lines:
+    notes: dict[Any, dict[str, Any]] = {}
+    for index, line in enumerate(lines):
         try:
             entry = json.loads(line)
         except ValueError:
             continue
-        if not isinstance(entry, dict) or entry.get("verdict") not in VERDICTS:
+        if not isinstance(entry, dict) or not isinstance(entry.get("skill"), str):
             continue
-        at = _time(entry.get("at"))
-        if at is not None and isinstance(entry.get("skill"), str):
-            notes.append(entry | {"at": at})
-    return notes
+        at, topic = read_time(entry.get("at")), entry.get("topic")
+        if at is not None:
+            key = index if topic is None else (entry.get("chat"), str(topic))
+            notes.pop(key, None)  # so the later one also takes the later place
+            notes[key] = entry | {"at": at}
+    known = (*VERDICTS, UNSTUDIED, DROPPED)
+    return [entry for entry in notes.values() if entry.get("verdict") in known]
 
 
-def _append(config: Config, entry: dict[str, Any]) -> None:
+def save(config: Config, entry: dict[str, Any]) -> None:
+    """Add a note to the log."""
     try:
         with _lock:
             config.skill_log.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -701,7 +631,7 @@ def _append(config: Config, entry: dict[str, Any]) -> None:
         raise StudyFileError(f"Could not save {config.skill_log}: {exc}") from exc
 
 
-def _time(value: Any) -> datetime | None:
+def read_time(value: Any) -> datetime | None:
     """A saved time, read as local time when it has no zone."""
     try:
         at = datetime.fromisoformat(str(value))
@@ -714,7 +644,7 @@ def _day(at: datetime) -> str:
     return at.astimezone().date().isoformat()
 
 
-def _ago(at: datetime, when: datetime) -> str:
+def ago(at: datetime, when: datetime) -> str:
     days = (when.astimezone().date() - at.astimezone().date()).days
     if days <= 0:
         return "today"
@@ -730,8 +660,3 @@ def _ago(at: datetime, when: datetime) -> str:
 def _listed(names: list[str], limit: int) -> str:
     shown = "; ".join(names[:limit])
     return shown + (f"; and {len(names) - limit} more" if len(names) > limit else "")
-
-
-def _quote(text: str) -> str:
-    line = " ".join(text.split())
-    return f'"{line if len(line) <= _QUOTE else line[: _QUOTE - 3] + "..."}"'

@@ -21,10 +21,7 @@ FAKE = Path(__file__).with_name("fake_codex.py")
 def home(tmp_path, monkeypatch):
     study = tmp_path / "study"
     (study / ".deskmate").mkdir(parents=True)
-    (study / ".deskmate" / "config.toml").write_text(
-        '[deck]\nfile = "cards.md"\n\n[tutor]\ncodex_model = "gpt-test"\n'
-    )
-    (study / "cards.md").write_text("# Deck\n")
+    (study / ".deskmate" / "config.toml").write_text('[tutor]\ncodex_model = "gpt-test"\n')
     (study / "notes.md").write_text("# Notes\n\nAttention: softmax.\n")
     codex_home = tmp_path / "codex-home"
     (codex_home / "sessions" / "2026" / "12" / "10").mkdir(parents=True)
@@ -180,16 +177,16 @@ async def test_whatever_codex_asks_to_run_or_change_itself_is_declined(home):
 
 
 async def test_study_tools_work_on_codex(home):
-    card = {"track": "nlp", "topic": "scaling", "question": "Why scale?", "answer": "Variance."}
-    script(home, [[{"tool": "add_cards", "args": {"cards": [card]}}, {"say": "Carded."}]])
+    note = {"skill": "Scaling", "verdict": "strong", "note": "Variance."}
+    script(home, [[{"tool": "note_skill", "args": note}, {"say": "Noted."}]])
     tutor = make_tutor(home)
     try:
-        chat = await finish(tutor, tutor.start("Card it").id)
+        chat = await finish(tutor, tutor.start("Because of the variance").id)
     finally:
         await tutor.close()
-    cards = chat.messages[-1]["parts"][0]
-    assert cards["kind"] == "cards" and cards["cards"][0]["question"] == "Why scale?"
-    assert "Why scale?" in (home / "cards.md").read_text()
+    step = {"kind": "step", "text": "Noted on your skill map: Scaling, strong"}
+    assert chat.messages[-1]["parts"][0] == step
+    assert '"skill": "Scaling"' in (home / ".deskmate" / "skills.jsonl").read_text()
 
 
 async def test_an_interview_on_codex_says_its_transcript_aloud(home):

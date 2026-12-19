@@ -3,6 +3,7 @@ import { api, errorText, type Chat, type ChatMessage, type Delivery } from "./ap
 import { Composer, delivery } from "./Composer";
 import { useLive } from "./live";
 import { Reply, type PartActions } from "./Parts";
+import { ReviewEnd, ReviewHelp, ReviewProgress } from "./ReviewChat";
 import { navigate } from "./router";
 
 interface ConversationProps {
@@ -30,9 +31,6 @@ export function Conversation({ id, home }: ConversationProps) {
     answer: async (change: string, allow: boolean) => {
       await act(() => api.answerChange(id, change, allow));
     },
-    removeCard: async (card: string) => {
-      await act(() => api.removeCard(id, card));
-    },
   };
   const remove = async () => {
     if (await act(() => api.deleteChat(id))) navigate(home);
@@ -42,7 +40,9 @@ export function Conversation({ id, home }: ConversationProps) {
   return (
     <section className="conversation" aria-label={chat.title}>
       <Head chat={chat} remove={remove} />
+      {chat.meta.review && <ReviewProgress topics={chat.meta.review.topics} />}
       <Messages messages={chat.messages} actions={actions} />
+      {chat.meta.review && !running && <ReviewEnd topics={chat.meta.review.topics} />}
       <Foot
         chat={chat}
         error={lost || error}
@@ -50,6 +50,7 @@ export function Conversation({ id, home }: ConversationProps) {
         sending={sending}
         hint={lastQuestion}
         send={(text, voice) => talk(() => api.send(id, text, voice))}
+        ask={(text) => talk(() => api.send(id, text, undefined, true))}
         updateToday={() => talk(() => api.send(id, UPDATE_TODAY, undefined, true))}
         wrapUp={() => talk(() => api.wrapUp(id))}
         stop={() => act(() => api.stop(id)).then(() => undefined)}
@@ -129,6 +130,8 @@ interface FootProps {
   sending: boolean;
   hint: string;
   send: (text: string, voice?: Delivery) => Promise<void>;
+  /** Send what a button says. */
+  ask: (text: string) => Promise<void>;
   updateToday: () => Promise<void>;
   wrapUp: () => Promise<void>;
   stop: () => Promise<void>;
@@ -159,6 +162,22 @@ function Foot(props: FootProps) {
     (message) => message.role === "tutor" && message.state === "done",
   );
   const busy = running || sending;
+  const { review } = chat.meta;
+  if (review) {
+    const asking = review.topics.some((topic) => !topic.verdict);
+    return (
+      <Composer
+        error={error}
+        running={running}
+        disabled={sending}
+        send={props.send}
+        stop={props.stop}
+        hint={props.hint}
+        placeholder={asking ? "Answer, or ask anything about it" : undefined}
+        actions={asking && answered && <ReviewHelp disabled={busy} ask={props.ask} />}
+      />
+    );
+  }
   return (
     <Composer
       error={error}

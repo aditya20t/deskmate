@@ -5,10 +5,9 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Any
 
-from . import days
+from . import days, review
 from .chats import Chat, ChatStore
 from .config import Config, PhaseConfig
-from .progress import ratings_kept
 
 _BEFORE = 2  # days before a cycle ends when its look-back is first offered
 _AFTER = 6  # days after it ended when it is still offered, for a weekend that slipped by
@@ -72,14 +71,14 @@ def describe(config: Config, name: str, today: date) -> list[str]:
         )
     else:
         lines.append("Day plans: none made.")
-    ratings = [
+    checks = [
         entry
-        for entry in ratings_kept(config)
+        for entry in review.checks(config)
         if phase.start.isoformat() <= entry["day"] <= last.isoformat()
     ]
-    right = sum(entry["right"] for entry in ratings)
+    right = sum(entry["right"] for entry in checks)
     lines.append(
-        f"Reviews: {len(ratings)} cards rated, {right} right and {len(ratings) - right} missed."
+        f"Review: {len(checks)} topics, {right} known and {len(checks) - right} shaky or a gap."
     )
     mocks = [
         chat

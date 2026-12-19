@@ -12,9 +12,6 @@ from deskmate.views import lane_view
 TODAY = date(2026, 12, 11)  # a Friday
 
 CONFIG = """
-[deck]
-file = "cards.md"
-
 [[lanes]]
 id = "dsa"
 name = "DSA"
@@ -61,7 +58,6 @@ NLP = """# NLP
 def home(tmp_path):
     (tmp_path / ".deskmate").mkdir()
     (tmp_path / ".deskmate" / "config.toml").write_text(CONFIG)
-    (tmp_path / "cards.md").write_text("# Deck\n")
     (tmp_path / "plan.md").write_text(PLAN)
     (tmp_path / "nlp.md").write_text(NLP)
     (tmp_path / "journal").mkdir()
@@ -77,13 +73,17 @@ def day(back: int) -> date:
     return TODAY - timedelta(days=back)
 
 
-def rate(home, when: date, times: int = 1) -> None:
-    lines = [
-        json.dumps({"at": f"{when}T09:00:00+05:30", "card": f"C{n}", "result": "right"})
-        for n in range(times)
-    ]
-    with (home / ".deskmate" / "reviews.jsonl").open("a") as log:
-        log.write("".join(line + "\n" for line in lines))
+def reviewed(home, when: date, *, whole: bool = True) -> None:
+    """A review of that day with two topics, both finished, or only the first."""
+    topics = [{"key": f"skill:s{n}", "name": f"S{n}", "where": "a chat"} for n in (1, 2)]
+    for number, topic in enumerate(topics[: 2 if whole else 1], start=1):
+        topic["verdict"] = "strong"
+        entry = {"at": f"{when}T09:00:00", "skill": topic["name"], "verdict": "strong"}
+        entry |= {"chat": f"review-{when}", "topic": number}
+        with (home / ".deskmate" / "skills.jsonl").open("a") as log:
+            log.write(json.dumps(entry) + "\n")
+    plan = {"day": str(when), "due": True, "topics": topics}
+    ChatStore(home / ".deskmate" / "chats").save(Chat.new("Review", "review", {"review": plan}))
 
 
 def chat(home, when: date, **meta) -> None:
@@ -110,7 +110,7 @@ def test_a_quiet_week(home):
 
 
 def test_every_kind_of_study_counts_but_planning_does_not(home):
-    rate(home, day(1))
+    reviewed(home, day(1))
     chat(home, day(2))
     (home / "journal" / f"{day(3)}-attention.md").write_text("notes")
     (home / "log.md").write_text(f"| Date | Done |\n|---|---|\n| {day(5)} | C1-D6 |\n")
@@ -125,8 +125,8 @@ def test_every_kind_of_study_counts_but_planning_does_not(home):
 
 
 def test_the_streak_includes_today_once_studied(home):
-    rate(home, day(1))
-    rate(home, TODAY)
+    reviewed(home, day(1))
+    reviewed(home, TODAY)
     assert days.check_in(config(home), TODAY)["streak"] == 2
 
 
@@ -137,7 +137,7 @@ def test_a_plan_finds_lane_items_by_code_title_or_lane_name(home):
         [
             {"kind": "lane", "lane": "DSA", "item": "c1-d7", "minutes": 40},
             {"kind": "lane", "lane": "nlp", "item": "karpathy: the gpt tokenizer video"},
-            {"kind": "reviews", "cards": 12, "minutes": 15},
+            {"kind": "reviews", "minutes": 15},
             {"kind": "task", "text": "  Read   the BPE section  ", "minutes": 500},
         ],
         start="8 pm",
@@ -147,7 +147,7 @@ def test_a_plan_finds_lane_items_by_code_title_or_lane_name(home):
     assert [item["text"] for item in plan["items"]] == [
         "DSA: C1-D7 Sliding window",
         "NLP: Karpathy: the GPT tokenizer video",
-        "Review 12 cards",
+        "Review 1 topic",  # C1-D6 is done, and was never checked
         "Read the BPE section",
     ]
     assert [item["minutes"] for item in plan["items"]] == [40, 30, 15, days.MAX_MINUTES]
@@ -189,19 +189,19 @@ def test_items_tick_themselves_as_the_work_gets_done(home):
     items = [
         {"kind": "lane", "lane": "dsa", "item": "C1-D7", "minutes": 40},
         {"kind": "lane", "lane": "dsa", "item": "C1-D8", "minutes": 20},
-        {"kind": "reviews", "cards": 2, "minutes": 10},
+        {"kind": "reviews", "minutes": 10},
         {"kind": "task", "text": "Watch 20 minutes", "minutes": 20},
     ]
     days.save_plan(config(home), TODAY, items)
-    rate(home, day(1), times=5)  # yesterday's reviews don't count for today
-    rate(home, TODAY)
+    reviewed(home, day(1))  # yesterday's review doesn't count for today
+    reviewed(home, TODAY, whole=False)
     (home / "plan.md").write_text(PLAN.replace("- [ ] C1-D7", "- [x] C1-D7"))
     leetcode_cache(home, {}, ["https://leetcode.com/problems/valid-parentheses/"])
 
     plan = days.check_in(config(home), TODAY)["plan"]
     assert [item["done"] for item in plan["items"]] == [True, True, False, False]
 
-    rate(home, TODAY)
+    reviewed(home, TODAY)
     plan = days.set_task_done(config(home), TODAY, 3, True)
     assert [item["done"] for item in plan["items"]] == [True, True, True, True]
     assert plan["done"] == 4
@@ -211,6 +211,17 @@ def test_items_tick_themselves_as_the_work_gets_done(home):
         days.set_task_done(config(home), day(1), 0, True)
 
 
+def test_review_is_planned_only_when_something_is_left_to_review(home):
+    (home / "plan.md").write_text(PLAN.replace("[x]", "[ ]"))
+    item = {"kind": "reviews", "minutes": 10}
+    with pytest.raises(days.PlanError, match="Nothing is left to review today"):
+        days.save_plan(config(home), TODAY, [item])
+    # Once it is done, a plan remade later that day can still show it.
+    reviewed(home, TODAY)
+    (made,) = days.save_plan(config(home), TODAY, [item])["items"]
+    assert (made["text"], made["done"]) == ("Review", True)
+
+
 def test_a_new_plan_carries_over_what_was_left_without_piling_up(home):
     days.save_plan(
         config(home),
@@ -218,7 +229,7 @@ def test_a_new_plan_carries_over_what_was_left_without_piling_up(home):
         [
             {"kind": "lane", "lane": "dsa", "item": "C1-D7"},
             {"kind": "task", "text": "Watch the tokenizer video"},
-            {"kind": "reviews", "cards": 10},
+            {"kind": "reviews"},
         ],
     )
     days.save_plan(
@@ -239,7 +250,7 @@ def test_a_new_plan_carries_over_what_was_left_without_piling_up(home):
             {"kind": "lane", "lane": "dsa", "item": "C1-D7"},
             {"kind": "task", "text": "watch the tokenizer video"},
             {"kind": "task", "text": "Read a blog post"},
-            {"kind": "reviews", "cards": 10},
+            {"kind": "reviews"},
         ],
     )
     carried = [item.get("carried") for item in plan["items"]]
@@ -268,7 +279,7 @@ def test_a_damaged_plan_reads_as_none(home):
 
 
 def test_the_tutor_reads_the_check_in_in_a_few_lines(home):
-    rate(home, day(4))
+    reviewed(home, day(4))
     days.save_plan(
         config(home),
         day(2),
@@ -288,7 +299,7 @@ def test_the_tutor_reads_the_check_in_in_a_few_lines(home):
         "Left from the last plan (Wed 12-09): DSA: C1-D7 Sliding window; Watch the video.",
     ]
 
-    rate(home, day(1))
+    reviewed(home, day(1))
     days.save_plan(
         config(home),
         TODAY,
@@ -312,7 +323,7 @@ def test_the_tutor_sees_how_long_an_item_has_slipped(home):
     days.save_plan(config(home), day(2), items, start="8 pm")
     days.save_plan(config(home), day(1), items[:1], start="8 pm")
     days.save_plan(config(home), day(6), items[1:], start="7 pm")
-    rate(home, day(6))
+    reviewed(home, day(6))
     days.save_plan(config(home), day(9), items[1:], start="7 pm")  # more than a week ago
     lines = days.describe(days.check_in(config(home), TODAY))
     assert lines[2:] == [
@@ -365,7 +376,7 @@ def test_one_lessons_lane_that_the_tutor_can_write(home, extra, message):
 
 def test_an_item_starts_with_its_lane_item_as_it_is_now(home):
     items = [
-        {"kind": "reviews", "cards": 3, "minutes": 10},
+        {"kind": "reviews", "minutes": 10},
         {"kind": "lane", "lane": "dsa", "item": "C1-D7", "minutes": 30},
         {"kind": "task", "text": "Watch the first 20 minutes", "minutes": 20},
     ]

@@ -27,7 +27,7 @@
   --heat-4: light-dark(#135a43, #8ad8b8);
   /* Bundled with the app (see main.tsx), so no font is fetched from another site.
      Inter for the interface; Source Serif 4, drawn for reading on screens, for what you read:
-     headings, cards, the tutor's replies. It also sits well beside KaTeX's math. */
+     headings, questions, the tutor's replies. It also sits well beside KaTeX's math. */
   --font: "Inter Variable", "Helvetica Neue", "Segoe UI", Roboto, Arial, sans-serif;
   --serif: "Source Serif 4 Variable", Charter, Georgia, serif;
   --mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -455,6 +455,7 @@ main {
   border-radius: 5px;
   background: var(--surface);
   color: var(--on-accent);
+  contain: layout; /* so the check mark inside doesn't move the box off the text's baseline */
   transform: translateY(0.1875rem);
 }
 
@@ -952,69 +953,218 @@ a.solved {
 
 .review {
   display: grid;
-  gap: 1.25rem;
-  max-width: 42rem;
+  gap: 2rem;
+  max-width: 48rem;
   margin: 0 auto;
 }
 
+.review h2 {
+  margin-bottom: 0.75rem;
+}
+
+.review .panel-summary h2 {
+  margin-bottom: 0;
+}
+
+.todays-review .action-panel {
+  padding-bottom: 1.25rem;
+}
+
+.review-topics li {
+  padding: 0.875rem 1.5rem;
+  border-top: 1px solid var(--line);
+}
+
+.review-topics p:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.625rem;
+}
+
+.review-topics .review-where {
+  margin-left: auto;
+}
+
+/* What it was studied in. */
+.review-where {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+/* Finished topics step back, so the ones still to do stand out. */
+.review-topics li[data-verdict] .topic-name {
+  color: var(--muted);
+}
+
+.review-topics .topic-verdict,
+.review-results .topic-verdict,
+.reviewed .topic-verdict {
+  margin-top: 0;
+}
+
+.section-note {
+  margin: -0.5rem 0 0.75rem;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+.learn-first li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem 1.5rem;
+  padding: 0.875rem 1.5rem;
+}
+
+.learn-first li + li {
+  border-top: 1px solid var(--line);
+}
+
+.learn-first li > div {
+  min-width: 0;
+}
+
+.learn-first button {
+  flex: none;
+}
+
+.review-results li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 7.5rem;
+  align-items: center;
+  gap: 0.25rem 1rem;
+  padding: 0.75rem 1.5rem;
+}
+
+.review-results li + li {
+  border-top: 1px solid var(--line);
+}
+
+.review-back {
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* A review keeps the reading width of a chat beside its list. */
+.review-room {
+  max-width: 48rem;
+  margin: 0 auto;
+}
+
+/* Pinned under the top bar, so how far the review is stays in sight. */
+.review-progress {
+  position: sticky;
+  top: var(--bar);
+  z-index: 2;
+  display: grid;
+  gap: 0.5rem;
+  padding-block: 0.75rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+
 .review-progress p {
-  margin-bottom: 0.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.125rem 0.625rem;
   color: var(--muted);
   font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
 }
 
-.flashcard {
-  min-height: 20rem;
-  padding: 2rem;
+.review-progress strong {
+  color: var(--ink);
+  font-weight: 650;
 }
 
-.flashcard:focus {
-  outline: none;
-}
-
-.card-head {
+.review-progress ol {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  margin: -0.5rem -1rem 0.5rem 0;
-}
-
-.card-head .lane-name {
-  min-width: 0;
-}
-
-.card-head > button {
-  flex: none;
-}
-
-.review-notice {
-  color: var(--muted);
-  font-size: 0.9375rem;
-}
-
-.prose {
-  display: grid;
-  gap: 0.75rem;
-}
-
-.prose p {
-  overflow-wrap: anywhere;
-  white-space: pre-line;
-}
-
-.prose pre {
-  overflow-x: auto;
-  padding: 0.875rem 1rem;
-  border-radius: 8px;
-  background: var(--bg);
-}
-
-.prose pre code {
+  gap: 0.25rem;
+  margin: 0;
   padding: 0;
-  background: none;
+  list-style: none;
 }
+
+.review-progress li {
+  flex: 1;
+  height: 0.375rem;
+  border-radius: 3px;
+  background: var(--track);
+}
+
+.review-progress li[data-current] {
+  background: var(--control);
+}
+
+.review-progress li[data-verdict] {
+  background: var(--skill-new);
+}
+
+.review-progress li[data-verdict="strong"] {
+  background: var(--skill-solid);
+}
+
+.review-progress li[data-verdict="shaky"] {
+  background: var(--skill-shaky);
+}
+
+.review-progress li[data-verdict="gap"] {
+  background: var(--skill-gap);
+}
+
+/* A finished topic, in the chat: its result, then what Buddy says about it. */
+.reviewed {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.reviewed > p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.625rem;
+}
+
+.reviewed-back {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.messages > .tutor .reviewed .rich {
+  color: var(--muted);
+  font: 400 0.9375rem/1.5 var(--font);
+}
+
+.review-end {
+  margin-bottom: 1.5rem;
+}
+
+.review-end h2 {
+  padding: 1.25rem 1.5rem 0.5rem;
+}
+
+.review-end-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  padding: 1rem 1.5rem 1.25rem;
+  border-top: 1px solid var(--line);
+}
+
+.review-end > .inline-problem {
+  padding: 0 1.5rem 1.25rem;
+}
+
+/* What the interviewer asks */
 
 .question {
   font-family: var(--serif);
@@ -1026,144 +1176,6 @@ a.solved {
 
 .question pre {
   font-weight: 400;
-}
-
-.answer {
-  margin-top: 1.5rem;
-  padding-top: 1.5rem;
-  border-top: 1px solid var(--line);
-  font-family: var(--serif);
-  font-size: 1.1875rem;
-  line-height: 1.6;
-  animation: appear 180ms ease-out;
-}
-
-@keyframes appear {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-}
-
-.reveal {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.75rem 1.25rem;
-}
-
-.reveal p {
-  color: var(--muted);
-  font-size: 0.9375rem;
-}
-
-.reveal button,
-.ratings button {
-  min-height: 3.75rem;
-}
-
-.reveal button {
-  padding-inline: 1.5rem;
-}
-
-.ratings {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.75rem;
-}
-
-.ratings button {
-  flex-direction: column;
-  gap: 0.25rem;
-}
-
-.ratings button > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.ratings small {
-  color: var(--muted);
-  font-size: 0.8125rem;
-  font-weight: 400;
-}
-
-.ratings .missed {
-  border-color: var(--warn);
-}
-
-.ratings .missed > span {
-  color: var(--warn);
-}
-
-.ratings .missed:hover {
-  background: var(--warn-soft);
-}
-
-.ratings .right {
-  border-color: var(--accent);
-}
-
-.ratings .right > span {
-  color: var(--accent);
-}
-
-.ratings .right:hover {
-  background: var(--accent-soft);
-}
-
-.ratings .partly {
-  border-color: var(--skill-shaky);
-}
-
-.ratings .partly > span {
-  color: var(--shaky-ink);
-}
-
-.ratings .partly:hover {
-  background: var(--shaky-soft);
-}
-
-/* The grade Buddy's check of the answer points to. */
-.ratings [data-suggested] {
-  border-width: 2px;
-}
-
-.ratings .missed[data-suggested] {
-  background: var(--warn-soft);
-}
-
-.ratings .partly[data-suggested] {
-  background: var(--shaky-soft);
-}
-
-.ratings .right[data-suggested] {
-  background: var(--accent-soft);
-}
-
-.review-foot {
-  min-height: 2.75rem;
-}
-
-.review-foot button {
-  margin-left: -1.125rem;
-}
-
-.finished {
-  padding: 2rem;
-}
-
-.finished p {
-  margin-top: 0.25rem;
-  color: var(--muted);
-}
-
-.finished-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-  margin-top: 1.5rem;
 }
 
 /* Tutor */
@@ -1656,7 +1668,6 @@ main:has(.conversation) {
 }
 
 .field > span,
-.answer-box label,
 fieldset legend {
   color: var(--muted);
   font-size: 0.875rem;
@@ -1758,147 +1769,6 @@ button.link:hover {
 .delivery {
   color: var(--muted);
   font-size: 0.8125rem;
-}
-
-/* Review answers */
-
-.answer-box {
-  display: grid;
-  gap: 0.375rem;
-  margin-top: 1.5rem;
-}
-
-.answer-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.75rem;
-  align-items: start;
-}
-
-.answer-row textarea {
-  min-height: 5.5rem;
-  resize: vertical;
-}
-
-.answer-label {
-  margin-bottom: 0.375rem;
-  color: var(--muted);
-  font-family: var(--font);
-  font-size: 0.8125rem;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
-}
-
-.your-answer {
-  margin-top: 1.5rem;
-  padding: 1rem 1.25rem;
-  border-radius: 8px;
-  background: var(--bg);
-}
-
-.your-answer-text {
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-
-.verdict {
-  margin-top: 1.25rem;
-  padding: 0.875rem 1rem;
-  border-radius: 8px;
-  background: var(--track);
-  line-height: 1.55;
-}
-
-.verdict[data-verdict="right"] {
-  background: var(--accent-soft);
-}
-
-.verdict[data-verdict="wrong"] {
-  background: var(--warn-soft);
-}
-
-.verdict[data-verdict="partly"] {
-  background: var(--shaky-soft);
-}
-
-.last-time {
-  margin-top: 1.25rem;
-  padding: 1rem 1.25rem;
-  border-radius: 8px;
-  background: var(--bg);
-}
-
-/* Editing a card in Review */
-
-.card-editor {
-  display: grid;
-  gap: 1rem;
-}
-
-.card-editor .answer-label {
-  margin-bottom: 0;
-}
-
-.card-editor textarea {
-  resize: vertical;
-}
-
-.split-card {
-  display: grid;
-  gap: 1rem;
-  margin: 0;
-  padding: 1rem 1.25rem 1.25rem;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-}
-
-.split-card legend {
-  padding: 0 0.375rem;
-  margin-left: -0.375rem;
-}
-
-.split-card .link {
-  justify-self: start;
-  font-size: 0.9375rem;
-}
-
-.editor-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.75rem;
-  margin-top: 0.25rem;
-}
-
-.editor-more {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem;
-  margin-left: auto;
-  margin-right: -1rem;
-}
-
-.editor-confirm {
-  display: grid;
-  gap: 0.75rem;
-  margin-top: 0.25rem;
-  padding: 1rem 1.25rem;
-  border-radius: 8px;
-  background: var(--warn-soft);
-}
-
-.editor-confirm .confirm {
-  gap: 0.5rem;
-}
-
-.editor-confirm .missed {
-  background: var(--surface);
-}
-
-.review .check {
-  justify-self: start;
-  margin: -0.5rem 0 0 -1.125rem;
 }
 
 /* Chat attachments */
@@ -2015,82 +1885,8 @@ button.link:hover {
   border-top: 1px solid var(--line);
 }
 
-.added-cards {
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface);
-}
-
-.added-cards summary {
-  width: auto;
-  padding: 0.75rem 1rem;
-  color: var(--ink);
-  font-size: 0.9375rem;
-  font-weight: 600;
-}
-
-.added-cards ul {
-  border-top: 1px solid var(--line);
-}
-
-.added-cards li {
-  display: flex;
-  align-items: start;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.875rem 1rem;
-}
-
-.added-cards li + li {
-  border-top: 1px solid var(--line);
-}
-
-.added-cards li > div {
-  min-width: 0;
-}
-
-.added-cards li[data-removed] > div {
-  opacity: 0.55;
-  text-decoration: line-through;
-}
-
-.added-wait {
-  margin-top: 0.125rem;
-  color: var(--muted);
-  font-size: 0.8125rem;
-}
-
-.added-question {
-  margin-top: 0.25rem;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-.added-question .rich,
-.added-answer .rich {
-  gap: 0.375rem;
-  line-height: 1.5;
-}
-
-.question .rich,
-.answer .rich {
+.question .rich {
   line-height: inherit;
-}
-
-.added-answer {
-  margin-top: 0.125rem;
-  color: var(--muted);
-  font-size: 0.9375rem;
-  overflow-wrap: anywhere;
-}
-
-.added-cards li > button {
-  margin: -0.5rem -0.75rem 0 0;
-}
-
-.removed {
-  color: var(--muted);
-  font-size: 0.875rem;
 }
 
 .paper-figure {
@@ -2169,10 +1965,9 @@ button.link:hover {
   list-style: disc;
 }
 
-/* Scorecard and card text can hold math, so it renders like a reply, in the interface's own type. */
+/* Scorecard text can hold math, so it renders like a reply, in the interface's own type. */
 .messages > .tutor .scorecard > .rich,
-.messages > .tutor .score-lists .rich,
-.messages > .tutor .added-cards .rich {
+.messages > .tutor .score-lists .rich {
   font: inherit;
 }
 
@@ -3035,33 +2830,37 @@ button.link:hover {
   gap: 1rem;
 }
 
+.progress .skills > h2 {
+  margin-bottom: -0.25rem;
+}
+
 /* Each state's colour, for swatches, tiles and dots. */
-.skills [data-state="solid"] {
+:is(.skills, .review) [data-state="solid"] {
   --state: var(--skill-solid);
   --state-ink: var(--accent);
 }
 
-.skills [data-state="fading"] {
+:is(.skills, .review) [data-state="fading"] {
   --state: var(--skill-fading);
   --state-ink: var(--accent);
 }
 
-.skills [data-state="shaky"] {
+:is(.skills, .review) [data-state="shaky"] {
   --state: var(--skill-shaky);
   --state-ink: var(--shaky-ink);
 }
 
-.skills [data-state="gap"] {
+:is(.skills, .review) [data-state="gap"] {
   --state: var(--skill-gap);
   --state-ink: var(--warn);
 }
 
-.skills [data-state="new"] {
+:is(.skills, .review) [data-state="new"] {
   --state: var(--skill-new);
   --state-ink: var(--muted);
 }
 
-.skills [data-state="none"] {
+:is(.skills, .review) [data-state="none"] {
   --state: transparent;
   --state-ink: var(--muted);
 }
@@ -3846,30 +3645,9 @@ button.link:hover {
 }
 
 @media (max-width: 44rem) {
-  /* A card's Remove sits on its first line, so the text gets the whole width. */
-  .added-cards li {
-    position: relative;
-  }
-
-  .added-cards li > :is(button, .removed) {
-    position: absolute;
-    top: 0.875rem;
-    right: 1rem;
-  }
-
-  .added-cards li .lane-name {
-    padding-right: 5rem;
-  }
-
   .topbar-inner,
   main {
     padding-inline: 1rem;
-  }
-
-  /* On their own row, the editor's other actions line up with its fields. */
-  .editor-more {
-    flex-basis: 100%;
-    margin: 0 0 0 -1rem;
   }
 
   main {
@@ -3891,9 +3669,34 @@ button.link:hover {
   }
 
   .action-panel .button,
-  .action-panel > button,
-  .reveal button {
+  .action-panel > button {
     width: 100%;
+  }
+
+  .review-topics li,
+  .learn-first li,
+  .review-results li,
+  .review-end h2,
+  .review-end-actions,
+  .review-end > .inline-problem {
+    padding-inline: 1.25rem;
+  }
+
+  .learn-first li {
+    display: grid;
+  }
+
+  .learn-first button {
+    justify-self: start;
+  }
+
+  /* How it went under the name, and when it's back at the end of that line. */
+  .review-results li {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .review-results .topic-name {
+    grid-column: 1 / -1;
   }
 
   .lane,
@@ -3942,19 +3745,6 @@ button.link:hover {
 
   .welcome {
     margin-block: 0;
-  }
-
-  .answer-row {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .answer-row .mic {
-    justify-self: start;
-  }
-
-  .flashcard {
-    min-height: 16rem;
-    padding: 1.25rem;
   }
 
   .question {

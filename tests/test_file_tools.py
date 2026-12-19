@@ -25,10 +25,8 @@ def home(tmp_path):
     study = tmp_path / "study"
     (study / ".deskmate").mkdir(parents=True)
     (study / ".deskmate" / "config.toml").write_text(
-        '[deck]\nfile = "cards.md"\n\n[[lanes]]\nid = "p"\nname = "Plan"\nfile = "../plan.md"\n'
-        "read_only = true\n"
+        '[[lanes]]\nid = "p"\nname = "Plan"\nfile = "../plan.md"\nread_only = true\n'
     )
-    (study / "cards.md").write_text("# Deck\n")
     (study / "notes").mkdir()
     (study / "notes" / "attention.md").write_text("Attention\nsoftmax(QK^T/sqrt(d))V\nheads\n")
     (study / "notes" / "rope.md").write_text("RoPE rotates pairs.\n")
@@ -77,7 +75,7 @@ async def test_shows_an_image_and_points_a_pdf_to_its_text(home):
 
 async def test_finds_files_and_text_but_never_in_git_or_outside(home):
     text, worked = await call(host(home), "Glob", pattern="**/*.md")
-    assert worked and set(text.splitlines()) == {"cards.md", "notes/attention.md", "notes/rope.md"}
+    assert worked and set(text.splitlines()) == {"notes/attention.md", "notes/rope.md"}
     text, worked = await call(host(home), "Glob", pattern="../*.md")
     assert not worked
     text, worked = await call(host(home), "Grep", pattern="SOFTMAX", ignore_case=True)

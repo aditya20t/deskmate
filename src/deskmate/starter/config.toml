@@ -1,9 +1,9 @@
 # Deskmate settings. Paths are relative to your study folder, or start with ~ or /.
 # Edits show up when you refresh the page.
 
-[deck]
-file = "cards.md"
-session_limit = 10
+# Review asks short questions on what you have studied, each topic just before you would forget it.
+[review]
+topics_a_day = 5
 
 # One entry per thing you are studying. "file" is any Markdown file with "- [ ]" items.
 # Optional: section (only read under that heading), resources (JSON with links per item ID),
@@ -32,7 +32,7 @@ lessons = true
 # Buddy, your tutor, runs on Claude Code or Codex, whichever you choose on Today, and works in your
 # study folder. Claude Code takes teaching rules from a CLAUDE.md there, and Codex from an
 # AGENTS.md, or the CLAUDE.md when there is none.
-# It reads your files, searches the web, adds review cards and sets up practice interviews.
+# It reads your files, searches the web, runs your reviews and sets up practice interviews.
 # It changes your files only after you approve each change.
 [buddy]
 # also_read = ["~/notes"]               # files or folders outside this one it may read

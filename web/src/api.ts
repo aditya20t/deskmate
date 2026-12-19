@@ -68,24 +68,17 @@ export interface ChatMeta extends MockMeta {
   checkIn?: boolean;
   /** Looking back at this cycle, started from Today. */
   lookBack?: string;
+  /** A review: its topics, in the order Buddy asks about them, and how each went. */
+  review?: { day: string; topics: ReviewTopic[] };
 }
 
 export interface TodayData {
   date: string;
   folder: string;
   phase: { name: string; daysLeft: number } | null;
-  reviews: {
-    due: number;
-    total: number;
-    /** Cards waiting for the plan item that teaches them. */
-    waiting: number;
-    oldestDays: number;
-    nextDue: string | null;
-    problems: string[];
-  };
+  review: ReviewData;
   lanes: Lane[];
   mocks: ({ id: string; title: string } & MockMeta)[];
-  newCards: number;
   checkIn: CheckIn;
   /** Recent study sessions left without a wrap-up, newest first. */
   unwrapped: { id: string; title: string; updated: string }[];
@@ -142,50 +135,44 @@ export interface CheckIn {
   plan: DayPlan | null;
 }
 
-/** How the learner did on a card: missed it, got part of it, or got it. */
-export type Grade = "missed" | "partly" | "right";
+/** How a topic went in a review: what the learner knew, or why it wasn't asked. */
+export type Outcome = "strong" | "shaky" | "gap" | "skipped" | "unstudied" | "dropped";
 
-export interface ReviewCard {
-  id: string;
-  track: string;
-  topic: string;
-  question: string;
-  answer: string;
-  schedule: string;
-  /** Changes whenever the card does, so an edit can't overwrite a newer one. */
-  version: string;
-  /** Days until the card comes back after each grade. */
-  waits: Record<Grade, number>;
-  /** What was answered the last time, when it wasn't right. */
-  lastTime: { result: Exclude<Grade, "right">; answer: string; date: string } | null;
-}
-
-export interface WaitingFor {
+/** Something the learner studied, for Review to ask about. */
+export interface ReviewTopic {
+  key: string;
   name: string;
-  cards: number;
-  done: number;
-  total: number;
-  inPlan: boolean;
+  /** What they studied it in, such as "C1-K2 in Concepts". */
+  where: string;
+  /** How well it is known, and what shows that, while it is still to do. */
+  state?: SkillState;
+  why?: string;
+  /** How it went, once it is finished. */
+  verdict?: Outcome;
+  /** One sentence on what they showed. */
+  note?: string;
+  /** The day it comes back, if it does. */
+  back?: string | null;
 }
 
+/** Today's review, and what comes after it. */
 export interface ReviewData {
-  cards: ReviewCard[];
-  due: number;
+  /** Today's topics; once the review has started, with how each went. */
+  topics: ReviewTopic[];
+  /** How many of them are still to do, and about how many minutes that takes. */
+  left: number;
+  minutes: number;
+  /** Topics that are due too, but wait for another day. */
+  later: number;
+  /** How many of those another review today would take. */
+  more: number;
+  /** The review under way, if one is. */
+  chat: string;
+  /** Topics checked today, oldest first. */
+  done: ReviewTopic[];
   nextDue: string | null;
-  waiting: WaitingFor[];
-}
-
-export interface CardEdit {
-  topic: string;
-  question: string;
-  answer: string;
-  /** A second question and answer, which become a new card after this one. */
-  split?: { question: string; answer: string };
-}
-
-export interface Verdict {
-  verdict: "right" | "partly" | "wrong";
-  feedback: string;
+  /** What came up before the learner had studied it, so Review doesn't ask about it. */
+  learn: { id: string; name: string; why: string }[];
 }
 
 export type TutorApp = "claude" | "codex";
@@ -202,17 +189,6 @@ export interface Account {
   state: "ready" | "signed_out" | "missing" | "unknown";
   command: string;
   url: string;
-}
-
-export interface AddedCard {
-  id: string;
-  track: string;
-  topic: string;
-  question: string;
-  answer: string;
-  /** The plan item it waits for, or "". */
-  after?: string;
-  removed: boolean;
 }
 
 export interface Figure {
@@ -252,7 +228,7 @@ export type ReplyPart =
       diff: { kind: "added" | "removed" | "same" | "gap"; text: string }[];
       state: "waiting" | "allowed" | "declined";
     }
-  | { kind: "cards"; cards: AddedCard[] }
+  | ({ kind: "reviewed" } & ReviewTopic)
   | MockPart
   | {
       kind: "paper";
@@ -297,7 +273,7 @@ export type ChatMessage =
     }
   | TutorReply;
 
-export type ChatKind = "chat" | "mock" | "paper" | "imported";
+export type ChatKind = "chat" | "mock" | "paper" | "review" | "imported";
 
 export interface ChatSummary {
   id: string;
@@ -388,13 +364,13 @@ export type SkillState = "solid" | "fading" | "shaky" | "gap" | "new";
  * and "none" when not started. */
 export type UnitState = SkillState | "none";
 
-/** One thing that showed how well a skill is known: a card answered, how an interview topic
- * went, or what Buddy saw in a chat. */
+/** One thing that showed how well a skill is known: how it went in a review or an interview, or
+ * what Buddy saw in a chat. */
 export interface SkillEvidence {
   at: string;
-  source: "card" | "interview" | "chat";
+  source: "review" | "interview" | "chat";
   verdict: "strong" | "shaky" | "gap" | "studied";
-  /** Where it happened, such as "Card C0014" or "Concept interview". */
+  /** Where it happened, such as "Review" or "Concept interview". */
   what: string;
   note: string;
   link: string | null;
@@ -404,11 +380,13 @@ export interface Skill {
   id: string;
   name: string;
   state: SkillState;
+  /** Whether Review asks about it, it is to learn first, or it is left out of both. */
+  place: "review" | "learn" | "out";
   /** How many times it was tested: the evidence behind the state. */
   checks: number;
   /** The latest evidence behind the state, in a sentence. */
   why: string;
-  /** The day of its newest evidence; null for a card never reviewed. */
+  /** The day of its newest evidence; null when there is none yet. */
   last: string | null;
   /** Newest first. */
   evidence: SkillEvidence[];
@@ -450,27 +428,24 @@ export interface SkillChange {
 }
 
 export interface SkillMap {
-  /** The weakest skills, then plan items done but never checked, to practise next, and about
-   * how long that takes. */
-  next: { skills: string[]; units: string[]; minutes: number };
+  review: ReviewData;
   week: SkillChange[];
   areas: SkillArea[];
   skills: Skill[];
 }
 
-export type Strength = "new" | "week" | "month" | "longer" | "waiting" | "retired";
+export type Strength = "new" | "week" | "month" | "longer" | "learn";
 
 export interface ProgressData {
   today: string;
   days: ActivityDay[];
   logs: string[];
   reviews: {
-    cards: number;
-    /** Cards by how long they are likely remembered. */
+    /** Topics by how long they are likely remembered. */
     strength: { key: Strength; count: number }[];
-    due: number;
+    /** Topics reviewed in the last 30 days, and how many of them the learner knew. */
+    done30: number;
     right30: number;
-    rated30: number;
   };
   mocks: { id: string; title: string; type: MockType; date: string; score: number | null }[];
 }
@@ -563,28 +538,11 @@ export const api = {
   startItem: (index: number) =>
     request<{ chat: string }>(`/api/today/plan/${String(index)}/start`, {}),
   review: () => request<ReviewData>("/api/review"),
+  /** The chat that reviews these topics, or with none given, what is due today. */
+  startReview: (topics: string[] = []) => request<{ chat: string }>("/api/review", { topics }),
   accounts: () => request<TutorApps>("/api/accounts"),
   /** Run the tutor on this app from the next message on. */
   chooseTutor: (app: TutorApp) => request<{ tutor: TutorApp }>("/api/tutor-app", { app }),
-  rate: (card: ReviewCard, grade: Grade, answer: string) =>
-    request(`/api/review/${encodeURIComponent(card.id)}`, {
-      seen: card.schedule,
-      grade,
-      answer,
-    }),
-  editCard: (card: ReviewCard, edit: CardEdit) =>
-    request<{ cards: ReviewCard[] }>(
-      `/api/cards/${encodeURIComponent(card.id)}`,
-      { version: card.version, ...edit },
-      "PUT",
-    ),
-  retireCard: (card: ReviewCard) =>
-    request(`/api/cards/${encodeURIComponent(card.id)}/retire`, { version: card.version }),
-  deleteCard: (card: ReviewCard) =>
-    request(`/api/cards/${encodeURIComponent(card.id)}/delete`, { version: card.version }),
-  check: (card: ReviewCard, answer: string) =>
-    request<Verdict>(`/api/review/${encodeURIComponent(card.id)}/check`, { answer }),
-  undo: () => request<{ card: string }>("/api/review/undo", {}),
   setDone: (lane: string, key: string, done: boolean) =>
     request<Lane>(`/api/lanes/${encodeURIComponent(lane)}/items/${key}`, { done }),
   /** The chat a lane's item was studied in, or a new one for it. */
@@ -592,12 +550,11 @@ export const api = {
     request<{ chat: string }>(`/api/lanes/${encodeURIComponent(lane)}/items/${key}/study`, {}),
   chats: () => request<ChatSummary[]>("/api/chats"),
   chat: (chat: string) => request<Chat>(`/api/chats/${chat}`),
-  /** Start a chat; it can carry on from an imported chat, or go over cards missed in Review. */
+  /** Start a chat; it can carry on from an imported chat. */
   startChat: (
     text: string,
     from: {
       continues?: string;
-      cards?: string[];
       check_in?: boolean;
       look_back?: boolean;
       /** The app wrote the text, from a button, so it doesn't count as study on its own. */
@@ -609,14 +566,12 @@ export const api = {
   /** ``listening``: in an interview, the reply is read aloud, so it comes with what to say. */
   send: (chat: string, text: string, voice?: Delivery, prompted = false, listening = false) =>
     request<Chat>(`/api/chats/${chat}/messages`, { text, voice, prompted, listening }),
-  /** The tutor saves the session: review cards, a journal entry and the next step. */
+  /** The tutor saves the session: what was learned, a journal entry and the next step. */
   wrapUp: (chat: string) => request<Chat>(`/api/chats/${chat}/wrap-up`, {}),
   /** Leave a session off Today's list of ones to wrap up. */
   skipWrapUp: (chat: string) => request(`/api/chats/${chat}/wrap-up/skip`, {}),
   answerChange: (chat: string, change: string, allow: boolean) =>
     request(`/api/chats/${chat}/changes/${change}`, { allow }),
-  removeCard: (chat: string, card: string) =>
-    request<Chat>(`/api/chats/${chat}/cards/${encodeURIComponent(card)}/remove`, {}),
   stop: (chat: string) => request(`/api/chats/${chat}/stop`, {}),
   deleteChat: (chat: string) => request(`/api/chats/${chat}`, {}, "DELETE"),
   createMock: (type: MockType, focus: string, minutes: number) =>
@@ -661,8 +616,9 @@ export const api = {
   skills: () => request<SkillMap>("/api/skills"),
   /** A chat with Buddy that asks fresh questions on these skills and plan items (by their key on
    * the map), and notes how each goes. */
-  practise: (choice: { skills?: string[]; units?: string[] }) =>
-    request<{ chat: string }>("/api/skills/practise", choice),
+  /** The chat that teaches a skill the learner hasn't studied yet. */
+  learnSkill: (id: string) =>
+    request<{ chat: string }>(`/api/skills/${encodeURIComponent(id)}/learn`, {}),
   coding: (refresh = false) =>
     request<{ profiles: CodingProfile[] }>(`/api/progress/coding${refresh ? "?refresh=true" : ""}`),
   saveCoding: (handles: Handles) =>

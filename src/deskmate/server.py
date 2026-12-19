@@ -10,7 +10,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
@@ -22,18 +22,16 @@ from . import (
     accounts,
     apps,
     days,
-    grading,
     handles,
     lookback,
     papers,
     profiles,
-    reviews,
+    review,
     skills,
     speech,
     voice,
     wrapup,
 )
-from .cards import parse_deck
 from .chats import Chat, ChatStore, item_chat
 from .config import Config, ConfigError, LaneConfig, load_config
 from .files import StudyFileError, read_text, write_text
@@ -41,7 +39,6 @@ from .live import Streams
 from .paper_routes import paper_problem, paper_router
 from .plan import Group, Item, label, set_done
 from .progress import progress
-from .review_views import card_views, review_session, review_summary
 from .tutor import Tutor, TutorError
 from .tutor_routes import tutor_router
 from .views import lane_view, linked_platforms, module, plan_groups, solved_problems
@@ -52,38 +49,6 @@ _EVENT_SECONDS = 1.5
 # Today asks the coding sites again when the learner comes back to it, at most this often.
 _SOLVED_CHECK_AGE = timedelta(seconds=30)
 _MAX_PIECE = 1024 * 1024  # of a spoken answer: half a minute of audio
-
-
-class Rating(BaseModel):
-    seen: str
-    grade: Literal["missed", "partly", "right"]
-    answer: Annotated[str, StringConstraints(max_length=20_000)] = ""
-
-
-_Field = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20_000)]
-
-
-class Side(BaseModel):
-    question: _Field
-    answer: _Field
-
-
-class CardEdit(BaseModel):
-    version: str
-    topic: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
-    question: _Field
-    answer: _Field
-    split: Side | None = None  # a second question and answer, to make a new card
-
-
-class CardVersion(BaseModel):
-    version: str
-
-
-class Check(BaseModel):
-    answer: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20_000)
-    ]
 
 
 class TutorChoice(BaseModel):
@@ -104,11 +69,10 @@ _Handle = Annotated[str, StringConstraints(max_length=300)]
 _Name = Annotated[str, StringConstraints(max_length=200)]
 
 
-class Practice(BaseModel):
-    """Skills from the skill map by ID, and plan items by their key on it."""
+class ReviewChoice(BaseModel):
+    """The topics to review, by key. None at all means what is due."""
 
-    skills: Annotated[list[_Name], Field(max_length=20)] = []
-    units: Annotated[list[_Name], Field(max_length=20)] = []
+    topics: Annotated[list[_Name], Field(max_length=50)] = []
 
 
 class Handles(BaseModel):
@@ -161,10 +125,6 @@ def create_app(folder: Path, today: Callable[[], date] = date.today) -> FastAPI:
 
     app.add_exception_handler(papers.PaperError, paper_problem)
 
-    @app.exception_handler(reviews.ReviewConflict)
-    async def conflict(_: Request, exc: Exception) -> JSONResponse:
-        return JSONResponse({"detail": str(exc)}, status_code=409)
-
     @app.get("/api/version")
     def get_version() -> dict[str, str]:
         # The page compares these, so it can tell the learner to restart after an update.
@@ -193,13 +153,14 @@ def create_app(folder: Path, today: Callable[[], date] = date.today) -> FastAPI:
     def get_today() -> dict[str, Any]:
         current, day = config(), today()
         phase = current.phase(day)
-        chats = ChatStore(current.chats).list()
-        solved = solved_problems(current)
+        when = skills.moment(day)
+        built = skills.build(current, when)
+        chats, solved = list(built.chats.values()), built.solved
         return {
             "date": day.isoformat(),
             "folder": current.folder.name,
             "phase": phase and {"name": phase.name, "daysLeft": (phase.end - day).days},
-            "reviews": review_summary(current, day),
+            "review": review.overview(current, built, when),
             "lanes": [_lane(lane, solved, chats) for lane in current.lanes],
             "checkIn": _check_in(days.check_in(current, day), chats),
             "mocks": [
@@ -207,54 +168,22 @@ def create_app(folder: Path, today: Callable[[], date] = date.today) -> FastAPI:
                 for chat in chats
                 if chat.kind == "mock" and chat.meta.get("state") in {"ready", "running"}
             ],
-            "newCards": _new_cards(chats, day),
             "unwrapped": wrapup.unwrapped(chats, datetime.now().astimezone()),
             "lookBack": lookback.due(current, day, chats),
         }
 
     @app.get("/api/review")
     def get_review() -> dict[str, Any]:
-        return review_session(config(), today())
+        current, when = config(), skills.moment(today())
+        return review.overview(current, skills.build(current, when), when)
 
-    @app.post("/api/review/undo")
-    def undo_rating() -> dict[str, str]:
-        return {"card": reviews.undo(config())}
-
-    @app.post("/api/review/{card_id}")
-    def rate_card(card_id: str, rating: Rating) -> dict[str, bool]:
-        when = skills.moment(today())
-        reviews.rate(config(), card_id, rating.seen, rating.grade, when, rating.answer.strip())
-        return {"ok": True}
-
-    @app.put("/api/cards/{card_id}")
-    def edit_card(card_id: str, edit: CardEdit) -> dict[str, Any]:
-        split = (edit.split.question, edit.split.answer) if edit.split else None
-        current = config()
-        ids = reviews.edit(
-            current, card_id, edit.version, edit.topic, edit.question, edit.answer, split
-        )
-        return {"cards": card_views(current, ids, today())}
-
-    @app.post("/api/cards/{card_id}/retire")
-    def retire_card(card_id: str, body: CardVersion) -> dict[str, bool]:
-        reviews.retire(config(), card_id, body.version)
-        return {"ok": True}
-
-    @app.post("/api/cards/{card_id}/delete")
-    def delete_card(card_id: str, body: CardVersion) -> dict[str, bool]:
-        reviews.delete(config(), card_id, body.version)
-        return {"ok": True}
-
-    @app.post("/api/review/{card_id}/check")
-    async def check_answer(card_id: str, check: Check) -> dict[str, str]:
-        current = config()
-        card = parse_deck(read_text(current.deck.path)).find(card_id)
-        if card is None:
-            raise HTTPException(404, f"{card_id} is no longer in the deck.")
+    @app.post("/api/review")
+    async def start_review(choice: ReviewChoice) -> dict[str, str]:
+        """The chat that reviews these topics, or with none, what is due."""
         try:
-            return await grading.check(current, card.question, card.answer, check.answer)
-        except grading.GradingError as exc:
-            raise HTTPException(502, str(exc)) from None
+            return {"chat": tutor.review(choice.topics)}
+        except TutorError as exc:
+            raise HTTPException(409, str(exc)) from None
 
     @app.post("/api/lanes/{lane_id}/items/{key}")
     def complete_item(lane_id: str, key: str, completion: Completion) -> dict[str, Any]:
@@ -295,16 +224,15 @@ def create_app(folder: Path, today: Callable[[], date] = date.today) -> FastAPI:
 
     @app.get("/api/skills")
     def get_skills() -> dict[str, Any]:
-        return skills.skill_map(config(), skills.moment(today()))
+        current, when = config(), skills.moment(today())
+        built = skills.build(current, when)
+        return skills.skill_map(built, when) | {"review": review.overview(current, built, when)}
 
-    @app.post("/api/skills/practise")
-    async def practise(choice: Practice) -> dict[str, str]:
-        """A chat with Buddy that checks these skills and plan items with fresh questions."""
-        picked = skills.practice(config(), skills.moment(today()), choice.skills, choice.units)
-        if not picked.names:
-            raise HTTPException(409, "Those skills aren't on your map any more. Refresh to see it.")
+    @app.post("/api/skills/{skill_id}/learn")
+    async def learn_skill(skill_id: str) -> dict[str, str]:
+        """The chat that teaches a skill the learner hasn't studied yet."""
         try:
-            return {"chat": tutor.practise(picked)}
+            return {"chat": tutor.learn(skill_id)}
         except TutorError as exc:
             raise HTTPException(409, str(exc)) from None
 
@@ -499,7 +427,7 @@ def _warm_speech() -> None:
 
 def _signature(config: Config, day: date) -> str:
     """Changes whenever a file the pages show changes, and at midnight."""
-    paths = [config.path, config.deck.path, config.review_log, config.skill_log]
+    paths = [config.path, config.skill_log]
     paths += config.activity.logs
     paths += [lane.file for lane in config.lanes]
     folders = [config.chats, config.papers.folder, config.days]
@@ -524,19 +452,6 @@ def _stamp(path: Path) -> str:
 
 def _mock(meta: dict[str, Any]) -> dict[str, Any]:
     return {key: meta.get(key) for key in ("type", "focus", "minutes", "state")}
-
-
-def _new_cards(chats: list[Chat], day: date) -> int:
-    """Cards Buddy or the interviewer added today that the learner kept, and that come up
-    tomorrow rather than waiting for their plan item."""
-    return sum(
-        not card["removed"] and not card.get("after")
-        for chat in chats
-        for message in chat.messages
-        for part in message.get("parts", [])
-        if part["kind"] == "cards" and part.get("at", "")[:10] == day.isoformat()
-        for card in part["cards"]
-    )
 
 
 def _lane(lane: LaneConfig, solved: frozenset[str], chats: list[Chat]) -> dict[str, Any]:

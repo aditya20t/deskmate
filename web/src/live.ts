@@ -20,7 +20,7 @@ function open() {
   };
 }
 
-/** Call `onChange` whenever the study files change, for example after the tutor adds cards. */
+/** Call `onChange` whenever the study files change, for example after the tutor saves a lesson. */
 export function useLive(onChange: () => void) {
   const latest = useRef(onChange);
   useEffect(() => {

@@ -16,14 +16,13 @@ import { Problem } from "./Problem";
 import { Link } from "./router";
 import { Skills } from "./Skills";
 
-/** How long cards are likely remembered, by the FSRS memory model. */
+/** How long topics are likely remembered, by the FSRS memory model. */
 const STRENGTHS: Record<Strength, string> = {
-  new: "Not reviewed yet",
+  new: "Not checked yet",
   week: "Under a week",
   month: "1 to 4 weeks",
   longer: "A month or more",
-  waiting: "Waiting until studied",
-  retired: "Retired",
+  learn: "To learn first",
 };
 
 const PLATFORM_NAMES: Record<Platform, string> = {
@@ -36,7 +35,7 @@ const PLATFORM_NAMES: Record<Platform, string> = {
 type Kind = [key: string, say: (amount: number) => string];
 
 const KINDS: Kind[] = [
-  ["reviews", (amount) => count(amount, "review")],
+  ["reviews", (amount) => `${count(amount, "topic")} reviewed`],
   ["tutor", (amount) => count(amount, "Buddy message")],
   ["mocks", (amount) => count(amount, "interview answer")],
   ["notes", (amount) => count(amount, "session note")],
@@ -136,8 +135,8 @@ export default function Progress() {
         </div>
       </section>
       <div className="progress-columns">
-        <section aria-labelledby="deck-heading">
-          <h2 id="deck-heading">Review deck</h2>
+        <section aria-labelledby="memory-heading">
+          <h2 id="memory-heading">Memory</h2>
           <div className="panel bars">
             {data.reviews.strength.map((row) => (
               <Bar
@@ -149,8 +148,8 @@ export default function Progress() {
               />
             ))}
             <p className="bars-note">
-              Cards by how long you&rsquo;re likely to remember them. Each comes back just before
-              you would start to forget it.
+              Topics by how long you&rsquo;re likely to remember them. Each comes back in{" "}
+              <Link to="/review">Review</Link> just before you would forget it.
             </p>
           </div>
         </section>
@@ -275,7 +274,7 @@ function Tiles({
   coding: CodingProfile[];
 }) {
   const active30 = days.slice(-30).filter((day) => dayTotal(day) > 0).length;
-  const { right30, rated30: rated } = data.reviews;
+  const { right30, done30 } = data.reviews;
   const lastMock = data.mocks[0];
   const leetcode = coding.find(
     (profile) => profile.platform === "leetcode" && profile.solved !== null,
@@ -288,8 +287,8 @@ function Tiles({
     ["Active days", `${active30} of 30`, "last 30 days"],
     [
       "Reviews",
-      String(rated),
-      rated ? `${Math.round((right30 / rated) * 100)}% right` : "last 30 days",
+      String(done30),
+      done30 ? `${Math.round((right30 / done30) * 100)}% known` : "last 30 days",
     ],
     [
       "Interviews",

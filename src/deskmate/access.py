@@ -30,7 +30,7 @@ class Access:
     @classmethod
     def from_config(cls, config: Config) -> Access:
         # The learner's notes about themselves are theirs to keep current, wherever they live.
-        files = {config.deck.path, *config.tutor.about_me}
+        files = {*config.tutor.about_me}
         readable = {*config.tutor.also_read, *files}
         locked = {config.data}
         for lane in config.lanes:

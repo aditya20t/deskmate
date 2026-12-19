@@ -8,11 +8,10 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import reviews
+from . import review, skills
 from .chats import Chat, ChatStore
 from .config import Config
 from .files import StudyFileError, read_text
-from .review_views import deck_strength
 
 WEEKS = 26
 _DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")
@@ -20,20 +19,21 @@ _DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")
 
 def progress(config: Config, today: date) -> dict[str, Any]:
     first = today - timedelta(days=today.weekday() + 7 * (WEEKS - 1))
-    chats = ChatStore(config.chats).list()
+    when = skills.moment(today)
+    built = skills.build(config, when)
+    chats = list(built.chats.values())
     days = activity(config, first, today, chats)
-    ratings = ratings_kept(config)
     logs = [_log_name(config, path) for path in config.activity.logs]
     since = (today - timedelta(days=29)).isoformat()
-    recent = [entry for entry in ratings if entry["day"] >= since]
+    recent = [entry for entry in review.checks(config) if entry["day"] >= since]
     return {
         "today": today.isoformat(),
         "days": [{"date": day, **counts} for day, counts in days.items()],
         "logs": logs,
-        "reviews": deck_strength(config, today)
-        | {
+        "reviews": {
+            "strength": review.strength(built, when),
             "right30": sum(entry["right"] for entry in recent),
-            "rated30": len(recent),
+            "done30": len(recent),
         },
         "mocks": _mocks(chats),
     }
@@ -42,18 +42,18 @@ def progress(config: Config, today: date) -> dict[str, Any]:
 def activity(
     config: Config, first: date, last: date, chats: list[Chat] | None = None
 ) -> dict[str, dict[str, int]]:
-    """What was done each day from ``first`` to ``last``: reviews, tutor and mock messages,
+    """What was done each day from ``first`` to ``last``: topics reviewed, tutor and mock messages,
     journal notes and log rows. Planning a day, looking back at a cycle, or a message the app
     wrote for the learner from a button, is not studying."""
     days: dict[str, dict[str, int]] = {
         (first + timedelta(days=n)).isoformat(): {"reviews": 0, "tutor": 0, "mocks": 0, "notes": 0}
         for n in range((last - first).days + 1)
     }
-    for day, count in Counter(entry["day"] for entry in ratings_kept(config)).items():
+    for day, count in Counter(entry["day"] for entry in review.checks(config)).items():
         _add(days, day, "reviews", count)
     for chat in ChatStore(config.chats).list() if chats is None else chats:
-        if chat.meta.get("checkIn") or chat.meta.get("lookBack"):
-            continue
+        if chat.kind == "review" or chat.meta.get("checkIn") or chat.meta.get("lookBack"):
+            continue  # a review counts by its topics
         for message in chat.messages:
             if message["role"] == "learner" and message.get("at") and not message.get("prompted"):
                 _add(days, message["at"][:10], "mocks" if chat.kind == "mock" else "tutor", 1)
@@ -69,14 +69,6 @@ def activity(
 def _add(days: dict[str, dict[str, int]], day: str, kind: str, count: int) -> None:
     if day in days:
         days[day][kind] = days[day].get(kind, 0) + count
-
-
-def ratings_kept(config: Config) -> list[dict[str, Any]]:
-    """Each rating that still stands, by its day and whether it was right."""
-    return [
-        {"day": entry["at"][:10], "right": entry["result"] == "right"}
-        for entry in reviews.ratings(config)
-    ]
 
 
 def _mocks(chats: list[Chat]) -> list[dict[str, Any]]:

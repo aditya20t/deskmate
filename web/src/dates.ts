@@ -21,6 +21,15 @@ export function shortDay(iso: string): string {
   return localDay(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 }
 
+/** When something comes back: "tomorrow", or "on 5 Jan". */
+export function onDay(iso: string): string {
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  return localDay(iso).toDateString() === tomorrow.toDateString()
+    ? "tomorrow"
+    : `on ${shortDay(iso)}`;
+}
+
 /** A time for today's chats, a date for older ones. */
 export function chatTime(iso: string): string {
   const then = new Date(iso);
@@ -31,8 +40,4 @@ export function chatTime(iso: string): string {
 
 export function count(amount: number, noun: string): string {
   return `${amount} ${noun}${amount === 1 ? "" : "s"}`;
-}
-
-export function inDays(days: number): string {
-  return days === 1 ? "tomorrow" : `in ${days} days`;
 }

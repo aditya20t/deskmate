@@ -40,22 +40,21 @@ from . import (
     claude_history,
     codex_tutor,
     lookback,
-    reviews,
+    review,
     skills,
     transcript,
     tutor_tools,
     wrapup,
 )
 from .access import TOOLS, Access, describe_change
-from .cards import parse_deck
 from .chats import Chat, ChatStore, item_chat, now, title_for
 from .config import Config
-from .files import StudyFileError, read_text
+from .files import StudyFileError
 from .mock_types import MOCK_TYPES, mock_name
 from .tutor_prompt import (
     CHECK_IN_GUIDE,
+    LEARN_GUIDE,
     LOOK_BACK_GUIDE,
-    PRACTICE_GUIDE,
     learner_profile,
     study_snapshot,
     system_prompt,
@@ -151,6 +150,14 @@ class Turn:
         notes = [old for old in self.chat.meta.get("notes") or [] if old["topic"] != topic]
         self.chat.meta["notes"] = [*notes, {"topic": topic, "verdict": verdict, "note": note}]
         self.changed()
+
+    def finish_topic(self, number: int, verdict: str, **said: str) -> tuple[dict[str, Any], str]:
+        """Note how a topic of a review went, and return it with the day it comes back, and what
+        Buddy needs for the next topic."""
+        when = skills.moment(self.today())
+        topic = review.finish(self.config, self.chat, number, verdict, when, **said)
+        built = skills.build(self.config, when)
+        return topic, review.brief(self.config, built, self.chat, when)
 
     def handle(self, message: Message) -> None:
         """Show one of Claude Code's messages."""
@@ -429,17 +436,43 @@ class Tutor:
                 return chat.id
         return self.start(opener, meta={"item": item}, prompted=True, title=label).id
 
-    def practise(self, picked: skills.Practice) -> str:
-        """The chat that practises these skills and plan items: the one started for them today,
-        so coming back carries on, or else a new one."""
-        practice = {"skills": picked.skills, "units": picked.units, "day": self.today().isoformat()}
+    def review(self, keys: list[str]) -> str:
+        """The review chat for these topics, or with none given, for what is due: the one under
+        way today, so coming back carries on, or else a new one."""
+        config, day = self._config(), self.today()
+        going = review.current(self._store().list(), day, keys)
+        if going:
+            return going.id
+        when = skills.moment(day)
+        topics = review.choose(config, skills.build(config, when), when, keys)
+        if not topics:
+            raise TutorError(
+                "Those topics aren't up for review any more. Refresh to see what is."
+                if keys
+                else "Nothing is due for review today."
+            )
+        if keys:
+            title = join_names([topic.name for topic in topics])
+            opener = f"Let's review {title}."
+        else:
+            title = f"Review for {day:%A} {day.day} {day:%B}"
+            opener = "Let's start today's review."
+        meta = {"review": review.plan(topics, day, is_due=not keys)}
+        return self.start(opener, kind="review", meta=meta, prompted=True, title=title).id
+
+    def learn(self, skill_id: str) -> str:
+        """The chat that teaches a skill the learner hasn't studied yet: the one started for it
+        before, so coming back carries on, or else a new one."""
+        config, when = self._config(), skills.moment(self.today())
         for chat in self._store().list():
-            if chat.meta.get("practice") == practice:
+            if (chat.meta.get("skill") or {}).get("id") == skill_id:
                 return chat.id
-        names = join_names(picked.names)
-        opener = f"Let's practise {names}."
-        meta = {"practice": practice}
-        return self.start(opener, meta=meta, prompted=True, title=f"Practice: {names}").id
+        skill = skills.build(config, when).skills.get(skill_id)
+        if skill is None:
+            raise TutorError("That skill isn't on your map any more. Refresh to see what is.")
+        meta = {"skill": {"id": skill.id, "name": skill.name}}
+        opener = f"Teach me {skill.name}. I haven't studied it yet."
+        return self.start(opener, meta=meta, prompted=True, title=skill.name).id
 
     def send(
         self,
@@ -484,7 +517,7 @@ class Tutor:
         return self.start(opener, meta=meta, prompted=True, title=f"Going over: {topic}").id
 
     def wrap_up(self, chat_id: str) -> Chat:
-        """Ask the tutor to wrap the session up: review cards, a journal entry, the next step."""
+        """Ask the tutor to wrap the session up: skill notes, a journal entry, the next step."""
         chat = self.chat(chat_id)
         if chat.read_only or chat.kind not in ("chat", "paper"):
             raise TutorError("Only a study chat can be wrapped up.")
@@ -542,21 +575,6 @@ class Tutor:
         turn = self._turns.get(chat_id)
         if turn is None or not turn.answer(change_id, allow):
             raise TutorError("That change is no longer waiting for an answer.")
-
-    def remove_card(self, chat_id: str, card_id: str) -> Chat:
-        """Take a card the tutor added back out of the deck."""
-        chat = self.chat(chat_id)
-        for message in chat.messages:
-            for part in message.get("parts", []):
-                for card in part.get("cards", []) if part["kind"] == "cards" else []:
-                    if card["id"] == card_id and not card["removed"]:
-                        reviews.remove(self._config(), card_id, card["schedule"])
-                        card["removed"] = True
-                        self._store().save(chat)
-                        if chat.id in self._turns:
-                            self._turns[chat.id].changed()
-                        return chat
-        raise TutorError("That card isn't in this chat, or it was already removed.")
 
     async def stop(self, chat_id: str) -> None:
         turn = self._turns.get(chat_id)
@@ -666,7 +684,16 @@ class Tutor:
             if profile:
                 blocks.append(f"<learner_profile>\n{profile}\n</learner_profile>")
         looking_back = bool(chat.meta.get("lookBack"))
-        snapshot = study_snapshot(config, self.today(), chat.id, looking_back=looking_back)
+        when = skills.moment(self.today())
+        built = skills.build(config, when)
+        snapshot = study_snapshot(
+            config,
+            built,
+            when,
+            chat.id,
+            looking_back=looking_back,
+            reviewing=chat.kind == "review",
+        )
         if snapshot != chat.snapshot:
             chat.snapshot = snapshot
             blocks.append(f"<study_snapshot>\n{snapshot}\n</study_snapshot>")
@@ -677,14 +704,15 @@ class Tutor:
         if chat.meta.get("lookBack") and not chat.messages:
             facts = "\n".join(lookback.describe(config, chat.meta["lookBack"], self.today()))
             blocks.append(f"<look_back>\n{LOOK_BACK_GUIDE}\n{facts}\n</look_back>")
-        if chat.meta.get("cards") and not chat.messages:
-            missed = _missed_cards(config, chat.meta["cards"])
-            if missed:
-                blocks.append(f"<missed_cards>\n{missed}\n</missed_cards>")
-        if chat.meta.get("practice") and not chat.messages:
-            when = skills.moment(self.today())
-            brief = skills.practice_brief(config, when, chat.meta["practice"])
-            blocks.append(f"<practice>\n{PRACTICE_GUIDE}\n{brief}\n</practice>")
+        if chat.kind == "review":
+            topic = review.brief(config, built, chat, when) if not chat.session else ""
+            if topic:  # a new session doesn't know the open topic yet
+                blocks.append(f"<review>\n{topic}\n</review>")
+            blocks.append(f"<review_progress>{review.progress(chat)}</review_progress>")
+        about = chat.meta.get("skill")
+        if about and not chat.messages and about["id"] in built.skills:
+            brief = review.learn_brief(built, about["id"], when)
+            blocks.append(f"<learn>\n{LEARN_GUIDE}\n{brief}\n</learn>")
         if chat.meta.get("interview") and not chat.messages:
             results = _interview_results(self._store().load(chat.meta["interview"]))
             if results:
@@ -854,29 +882,6 @@ def _delivery(voice: dict[str, Any]) -> str:
         f"(Spoken answer: {length}, {voice.get('wpm', 0)} words a minute, "
         f"{voice.get('fillers', 0)} filler words.)"
     )
-
-
-def _missed_cards(config: Config, ids: list[str]) -> str:
-    """The cards the learner just missed or got partly right in Review, each with the answer they
-    gave."""
-    try:
-        deck = parse_deck(read_text(config.deck.path))
-    except StudyFileError:
-        return ""
-    misses = {miss["card"]: miss for miss in reviews.misses(config)}
-    blocks = []
-    for card_id in ids:
-        card = deck.find(card_id)
-        if card is None:
-            continue  # taken out of the deck since
-        miss = misses.get(card.id, {})
-        answer = miss.get("answer") or "(nothing written)"
-        how = " (partly right)" if miss.get("result") == "partly" else ""
-        blocks.append(
-            f"{card.id} | {card.track} | {card.topic}\nQ: {card.question}\nA: {card.answer}\n"
-            f"Their answer{how}: {answer}"
-        )
-    return "\n\n".join(blocks)
 
 
 def _interview_results(mock: Chat | None) -> str:

@@ -2,7 +2,7 @@ import io
 import json
 import stat
 import subprocess
-from datetime import date, datetime, timedelta
+from datetime import date
 
 import pypdfium2 as pdfium
 import pytest
@@ -12,12 +12,11 @@ from deskmate import (
     accounts,
     apps,
     days,
-    grading,
     paper_routes,
     papers,
     profiles,
-    reviews,
     server,
+    skills,
     speech,
     voice,
 )
@@ -28,24 +27,6 @@ from deskmate.tutor_prompt import study_snapshot
 
 TODAY = date(2026, 12, 10)
 HEADERS = {"X-Deskmate": "1"}
-
-CARDS = """# Deck
-
-### C1 | math | first
-Q: one?
-A: 1
-Box: 1 | Due: 2026-11-22
-
-### C2 | nlp | second
-Q: two?
-A: 2
-Box: 5 | Due: 2026-12-10
-
-### C3 | nlp | later
-Q: three?
-A: 3
-Box: 1 | Due: 2027-01-04 (held)
-"""
 
 PLAN = """# Plan
 
@@ -59,9 +40,6 @@ PLAN = """# Plan
 """
 
 CONFIG = """
-[deck]
-file = "cards.md"
-
 [[lanes]]
 id = "dsa"
 name = "DSA"
@@ -89,7 +67,6 @@ end = 2026-12-13
 def home(tmp_path):
     (tmp_path / ".deskmate").mkdir()
     (tmp_path / ".deskmate" / "config.toml").write_text(CONFIG)
-    (tmp_path / "cards.md").write_text(CARDS)
     (tmp_path / "plan.md").write_text(PLAN)
     (tmp_path / "books").mkdir()
     (tmp_path / "books" / "Module_02_Arrays.pdf").write_bytes(b"%PDF-1.4")
@@ -104,17 +81,28 @@ def client(home):
     return TestClient(app, base_url="http://127.0.0.1", headers=HEADERS)
 
 
-def test_today_shows_reviews_phase_and_next_item(client):
+def test_today_shows_review_phase_and_next_item(client):
     data = client.get("/api/today").json()
     assert data["phase"] == {"name": "Cycle 1", "daysLeft": 3}
-    assert data["reviews"] == {
-        "due": 2,
-        "total": 3,
-        "waiting": 0,
-        "oldestDays": 18,
-        "nextDue": "2027-01-04",
-        "problems": [],
+    (topic,) = data["review"].pop("topics")
+    assert topic == {
+        "key": topic["key"],
+        "name": "Hashing",
+        "where": "W1-D1 in DSA",
+        "state": "new",
+        "why": "Done in your plan, not checked yet.",
     }
+    assert data["review"] == {
+        "left": 1,
+        "minutes": 2,
+        "later": 0,
+        "more": 0,
+        "chat": "",
+        "done": [],
+        "nextDue": None,
+        "learn": [],
+    }
+    assert client.get("/api/review").json()["topics"] == [topic]
     lane = data["lanes"][0]
     assert (lane["done"], lane["total"]) == (1, 3)
     assert lane["group"] == {"name": "Week 1", "done": 1, "total": 3}
@@ -123,183 +111,16 @@ def test_today_shows_reviews_phase_and_next_item(client):
     assert lane["next"]["watch"][0]["minutes"] == 9
 
 
-def test_rating_a_card_updates_only_its_schedule(client, home):
-    cards = client.get("/api/review").json()["cards"]
-    assert [card["id"] for card in cards] == ["C1", "C2"]
-    waits = cards[0]["waits"]
-    assert waits["missed"] == 1
-    assert waits["missed"] <= waits["partly"] < waits["right"]
-    assert cards[1]["waits"]["right"] > waits["right"]  # box 5 was known for longer than box 1
-
-    seen = cards[0]["schedule"]
-    assert client.post("/api/review/C1", json={"seen": seen, "grade": "right"}).status_code == 200
-    due = TODAY + timedelta(days=waits["right"])
-    expected = CARDS.replace("Box: 1 | Due: 2026-11-22", f"Due: {due.isoformat()}")
-    assert (home / "cards.md").read_text() == expected
-    assert client.get("/api/review").json()["due"] == 1
-
-
-def test_each_rating_starts_from_the_memory_the_last_one_left(client, home):
-    card = client.get("/api/review").json()["cards"][0]
-    client.post("/api/review/C1", json={"seen": card["schedule"], "grade": "right"})
-    entry = json.loads((home / ".deskmate" / "reviews.jsonl").read_text().splitlines()[-1])
-    assert entry["memory"]["stability"] > 0
-    assert entry["at"].startswith(TODAY.isoformat())
-    due = TODAY + timedelta(days=card["waits"]["right"])
-    later = TestClient(
-        create_app(home, today=lambda: due), base_url="http://127.0.0.1", headers=HEADERS
-    )
-    again = next(c for c in later.get("/api/review").json()["cards"] if c["id"] == "C1")
-    assert again["waits"]["right"] > card["waits"]["right"]
-    assert again["lastTime"] is None  # it was right
-
-
-def test_a_card_waits_for_the_plan_item_that_teaches_it(home):
-    waiting = "\n### C4 | dsa | stacks\nQ: four?\nA: 4\nDue: after W1-D3\n"
-    (home / "cards.md").write_text(CARDS + waiting)
-    client = TestClient(
-        create_app(home, today=lambda: TODAY), base_url="http://127.0.0.1", headers=HEADERS
-    )
-    review = client.get("/api/review").json()
-    assert [card["id"] for card in review["cards"]] == ["C1", "C2"]
-    assert review["waiting"] == [
-        {"name": "W1-D3 Stack", "cards": 1, "done": 0, "total": 1, "inPlan": True}
-    ]
-    assert client.get("/api/today").json()["reviews"]["waiting"] == 1
-    key = client.get("/api/today").json()["lanes"][0]["next"]["key"]
-    client.post(f"/api/lanes/dsa/items/{key}", json={"done": True})  # W1-D2
-    key = client.get("/api/today").json()["lanes"][0]["next"]["key"]
-    client.post(f"/api/lanes/dsa/items/{key}", json={"done": True})  # W1-D3
-    review = client.get("/api/review").json()
-    assert [card["id"] for card in review["cards"]] == ["C1", "C2", "C4"]
-    assert review["waiting"] == []
-    seen = review["cards"][2]["schedule"]
-    assert client.post("/api/review/C4", json={"seen": seen, "grade": "right"}).status_code == 200
-
-
-def test_a_card_can_wait_for_a_unit_the_plan_does_not_have(home):
-    (home / "cards.md").write_text(CARDS + "\n### C4 | math | SVD\nQ: q\nA: a\nDue: after A5\n")
-    client = TestClient(
-        create_app(home, today=lambda: TODAY), base_url="http://127.0.0.1", headers=HEADERS
-    )
-    assert client.get("/api/review").json()["waiting"] == [
-        {"name": "A5", "cards": 1, "done": 0, "total": 0, "inPlan": False}
-    ]
-
-
-def test_editing_a_card_keeps_its_schedule(client, home):
-    card = client.get("/api/review").json()["cards"][0]
-    body = {"version": card["version"], "topic": " first ", "question": "One?", "answer": "1."}
-    edited = client.put("/api/cards/C1", json=body).json()["cards"]
-    assert [(c["id"], c["question"], c["schedule"]) for c in edited] == [
-        ("C1", "One?", "Box: 1 | Due: 2026-11-22")
-    ]
-    assert edited[0]["waits"] == card["waits"]
-    text = (home / "cards.md").read_text()
-    assert text == CARDS.replace("Q: one?\nA: 1\n", "Q: One?\nA: 1.\n")
-    stale = client.put("/api/cards/C1", json=body)
-    assert stale.status_code == 409
-    assert "changed in the deck file" in stale.json()["detail"]
-    empty = client.put(
-        "/api/cards/C1", json=body | {"version": edited[0]["version"], "answer": " "}
-    )
-    assert empty.status_code == 422
-    assert (home / "cards.md").read_text() == text
-
-
-def test_splitting_a_card_adds_one_after_it(client, home):
-    card = client.get("/api/review").json()["cards"][1]
-    body = {
-        "version": card["version"],
-        "topic": "second",
-        "question": "Two?",
-        "answer": "2",
-        "split": {"question": "And three?", "answer": "3"},
-    }
-    edited = client.put("/api/cards/C2", json=body).json()["cards"]
-    assert [(c["id"], c["question"], c["schedule"]) for c in edited] == [
-        ("C2", "Two?", "Box: 5 | Due: 2026-12-10"),
-        ("C4", "And three?", "Due: 2026-12-10"),
-    ]
-    assert edited[1]["waits"]["right"] < edited[0]["waits"]["right"]  # a new card starts over
-    order = [
-        line[4:6] for line in (home / "cards.md").read_text().splitlines() if line[:4] == "### "
-    ]
-    assert order == ["C1", "C2", "C4", "C3"]
-
-
-def test_a_new_card_never_takes_the_id_of_a_deleted_one(client, home):
-    # C2 is the newest card: rate it, take it out of the deck, then add a card
-    (home / "cards.md").write_text(CARDS[: CARDS.index("### C3")])
-    card = client.get("/api/review").json()["cards"][1]
-    client.post("/api/review/C2", json={"seen": card["schedule"], "grade": "missed", "answer": "x"})
-    text = (home / "cards.md").read_text()
-    (home / "cards.md").write_text(text[: text.index("### C2")])
-    new = {"track": "t", "topic": "t", "question": "q", "answer": "a"}
-    added = reviews.add(load_config(home), [new], TODAY)
-    # C2's ratings stay in the log, so a new C2 would inherit them
-    assert added[0]["id"] == "C3"
-
-
-def test_retiring_and_deleting_a_card(client, home):
-    first, second = client.get("/api/review").json()["cards"]
-    assert (
-        client.post("/api/cards/C1/retire", json={"version": first["version"]}).status_code == 200
-    )
-    assert "Due: retired" in (home / "cards.md").read_text()
-    gone = client.post("/api/cards/C2/delete", json={"version": second["version"]})
-    assert gone.status_code == 200
-    text = (home / "cards.md").read_text()
-    assert "### C2" not in text and "### C1" in text and "### C3" in text
-    review = client.get("/api/review").json()
-    assert (review["cards"], review["due"]) == ([], 0)
-    again = client.post("/api/cards/C2/delete", json={"version": second["version"]})
-    assert again.status_code == 409
-
-
-def test_a_stale_or_repeated_rating_is_refused(client, home):
-    seen = "Box: 1 | Due: 2026-11-22"
-    client.post("/api/review/C1", json={"seen": seen, "grade": "right"})
-    before = (home / "cards.md").read_text()
-    again = client.post("/api/review/C1", json={"seen": seen, "grade": "right"})
-    assert again.status_code == 409
-    held = client.post(
-        "/api/review/C3", json={"seen": "Box: 1 | Due: 2027-01-04 (held)", "grade": "right"}
-    )
-    assert held.status_code == 409
-    assert (home / "cards.md").read_text() == before
-
-
-def test_undo_walks_back_through_ratings(client, home):
-    client.post("/api/review/C1", json={"seen": "Box: 1 | Due: 2026-11-22", "grade": "missed"})
-    client.post("/api/review/C2", json={"seen": "Box: 5 | Due: 2026-12-10", "grade": "partly"})
-    assert "Box: 1 | Due: 2026-11-22" not in (home / "cards.md").read_text()
-    assert "Box: 5" not in (home / "cards.md").read_text()
-    assert client.post("/api/review/undo").json() == {"card": "C2"}
-    assert client.post("/api/review/undo").json() == {"card": "C1"}
-    assert (home / "cards.md").read_text() == CARDS
-    assert client.post("/api/review/undo").status_code == 409
-
-
-def test_undo_leaves_a_card_that_changed_since(client, home):
-    client.post("/api/review/C1", json={"seen": "Box: 1 | Due: 2026-11-22", "grade": "right"})
-    rated = (home / "cards.md").read_text()
-    line = next(line for line in rated.splitlines() if line.startswith("Due:"))
-    edited = rated.replace(line, "Due: 2026-12-31")
-    (home / "cards.md").write_text(edited)
-    assert client.post("/api/review/undo").status_code == 409
-    assert (home / "cards.md").read_text() == edited
-
-
 def test_saving_keeps_file_permissions_and_symlinks(client, home):
     real = home / "real.md"
-    (home / "cards.md").rename(real)
-    (home / "cards.md").symlink_to(real)
+    (home / "plan.md").rename(real)
+    (home / "plan.md").symlink_to(real)
     real.chmod(0o640)
-    client.post("/api/review/C1", json={"seen": "Box: 1 | Due: 2026-11-22", "grade": "right"})
-    assert (home / "cards.md").is_symlink()
+    key = client.get("/api/today").json()["lanes"][0]["next"]["key"]
+    client.post(f"/api/lanes/dsa/items/{key}", json={"done": True})
+    assert (home / "plan.md").is_symlink()
     assert stat.S_IMODE(real.stat().st_mode) == 0o640
-    assert "Box: 1 | Due: 2026-11-22" not in real.read_text()
+    assert "- [x] W1-D2" in real.read_text()
 
 
 def test_ticking_an_item_moves_to_the_next(client, home):
@@ -327,28 +148,28 @@ def test_library_serves_only_configured_modules(client):
 
 def test_other_sites_cannot_reach_or_change_anything(home):
     app = create_app(home, today=lambda: TODAY)
+    ours = TestClient(app, base_url="http://127.0.0.1", headers=HEADERS)
+    key = ours.get("/api/today").json()["lanes"][0]["next"]["key"]
+    item = f"/api/lanes/dsa/items/{key}"
     plain = TestClient(app, base_url="http://127.0.0.1")
-    body = {"seen": "Box: 1 | Due: 2026-11-22", "correct": True}
-    assert plain.post("/api/review/C1", json=body).status_code == 403
+    assert plain.post(item, json={"done": True}).status_code == 403
+    assert plain.post("/api/review", json={}).status_code == 403
     assert TestClient(app, base_url="http://evil.example").get("/api/today").status_code == 400
-    assert (home / "cards.md").read_text() == CARDS
+    assert (home / "plan.md").read_text() == PLAN
+    assert not (home / ".deskmate" / "chats").exists()
 
 
 def test_a_missing_file_is_explained_not_hidden(client, home):
     (home / "plan.md").unlink()
-    (home / "cards.md").unlink()
     data = client.get("/api/today").json()
-    assert "File not found" in data["reviews"]["problems"][0]
     assert "File not found" in data["lanes"][0]["problem"]
 
 
 def test_config_mistakes_are_reported(client, home):
-    (home / ".deskmate" / "config.toml").write_text(
-        '[deck]\nfile = "cards.md"\nsession_limit = 0\n'
-    )
+    (home / ".deskmate" / "config.toml").write_text("[review]\ntopics_a_day = 0\n")
     response = client.get("/api/today")
     assert response.status_code == 500
-    assert "session_limit" in response.json()["detail"]
+    assert "topics_a_day" in response.json()["detail"]
 
 
 @pytest.mark.parametrize(
@@ -405,50 +226,6 @@ def test_the_tutor_runs_on_whichever_app_is_installed_until_one_is_chosen(home, 
     assert apps.chosen(config) == "claude"
 
 
-def test_a_rating_keeps_the_typed_answer_and_the_card_topic(client, home):
-    body = {"seen": "Box: 1 | Due: 2026-11-22", "grade": "partly", "answer": " about 1 "}
-    client.post("/api/review/C1", json=body)
-    entry = json.loads((home / ".deskmate" / "reviews.jsonl").read_text().splitlines()[-1])
-    assert (entry["card"], entry["result"], entry["answer"]) == ("C1", "partly", "about 1")
-    # the topic is the skill the card checks, kept for the skill map once the card is gone
-    assert (entry["track"], entry["topic"]) == ("math", "first")
-    # the next time the card comes up, Review shows what was answered
-    later = TestClient(
-        create_app(home, today=lambda: date(2027, 1, 30)),
-        base_url="http://127.0.0.1",
-        headers=HEADERS,
-    )
-    card = next(c for c in later.get("/api/review").json()["cards"] if c["id"] == "C1")
-    assert card["lastTime"] == {"result": "partly", "answer": "about 1", "date": "2026-12-10"}
-
-
-def test_checking_an_answer_compares_it_with_the_card(client, monkeypatch):
-    seen = {}
-
-    async def check(config, question, reference, answer):
-        seen.update(question=question, reference=reference, answer=answer)
-        return {"verdict": "right", "feedback": "Yes."}
-
-    monkeypatch.setattr(grading, "check", check)
-    response = client.post("/api/review/C1/check", json={"answer": "one"})
-    assert response.json() == {"verdict": "right", "feedback": "Yes."}
-    assert seen == {"question": "one?", "reference": "1", "answer": "one"}
-    assert client.post("/api/review/C9/check", json={"answer": "x"}).status_code == 404
-    assert client.post("/api/review/C1/check", json={"answer": "  "}).status_code == 422
-
-
-def test_a_failed_check_is_reported(client, monkeypatch):
-    async def check(*_):
-        raise grading.GradingError("The tutor couldn't check that answer.")
-
-    monkeypatch.setattr(grading, "check", check)
-    response = client.post("/api/review/C1/check", json={"answer": "one"})
-    assert (response.status_code, response.json()["detail"]) == (
-        502,
-        "The tutor couldn't check that answer.",
-    )
-
-
 def _save_chat(home, title, kind="chat", meta=None, messages=()):
     chat = Chat.new(title, kind, meta)
     chat.messages = list(messages)
@@ -456,27 +233,11 @@ def _save_chat(home, title, kind="chat", meta=None, messages=()):
     return chat
 
 
-def test_today_lists_open_mocks_and_cards_added_today(client, home):
+def test_today_lists_open_mocks(client, home):
     ready = _save_chat(
         home, "Attention", "mock", {"type": "concept", "minutes": 30, "state": "ready"}
     )
     _save_chat(home, "Old", "mock", {"type": "coding", "minutes": 15, "state": "done"})
-    cards = [
-        {"id": "C4", "removed": False},
-        {"id": "C5", "removed": True},
-        {"id": "C6", "removed": False, "after": "W1-D3"},  # waits for its plan item
-    ]
-    added = {
-        "role": "tutor",
-        "state": "done",
-        "parts": [{"kind": "cards", "at": f"{TODAY}T09:00:00+00:00", "cards": cards}],
-    }
-    earlier = {
-        "role": "tutor",
-        "state": "done",
-        "parts": [{"kind": "cards", "at": "2026-12-01T09:00:00+00:00", "cards": cards}],
-    }
-    _save_chat(home, "Chat", messages=[added, earlier])
     data = client.get("/api/today").json()
     assert data["mocks"] == [
         {
@@ -488,16 +249,22 @@ def test_today_lists_open_mocks_and_cards_added_today(client, home):
             "state": "ready",
         }
     ]
-    assert data["newCards"] == 1
     assert data["folder"] == home.name
 
 
-def test_progress_counts_each_kind_of_study(client, home, monkeypatch):
-    # Ratings are stamped with the clock; keep it on the app's today, whatever day the test runs.
-    monkeypatch.setattr(reviews, "_now", lambda: datetime(2026, 12, 10, 10).astimezone())
-    client.post("/api/review/C1", json={"seen": "Box: 1 | Due: 2026-11-22", "grade": "right"})
-    client.post("/api/review/C2", json={"seen": "Box: 5 | Due: 2026-12-10", "grade": "missed"})
-    client.post("/api/review/undo")
+def test_progress_counts_each_kind_of_study(client, home):
+    checks = [("Heads", "strong", 1), ("Masks", "gap", 2)]
+    topics = [{"key": f"skill:{name}", "name": name, "where": "a chat"} for name, *_ in checks]
+    plan = {"day": "2026-12-10", "due": True, "topics": topics}
+    asked = {"role": "learner", "text": "Because", "at": f"{TODAY}T09:00:00"}
+    review = _save_chat(home, "Review", "review", {"review": plan}, [asked])
+    lines = [
+        {"at": f"{TODAY}T00:00:00", "skill": name, "verdict": verdict, "topic": number}
+        | {"chat": review.id}
+        for name, verdict, number in checks
+    ]
+    log = "".join(json.dumps(line) + "\n" for line in lines)
+    (home / ".deskmate" / "skills.jsonl").write_text(log)
     learner = {"role": "learner", "text": "hi", "at": f"{TODAY}T10:00:00+05:30"}
     _save_chat(home, "Chat", messages=[learner, learner])
     _save_chat(
@@ -514,16 +281,16 @@ def test_progress_counts_each_kind_of_study(client, home, monkeypatch):
     assert data["days"][0]["date"] == "2026-06-15"
     assert days["2026-12-10"] == {
         "date": "2026-12-10",
-        "reviews": 1,
+        "reviews": 2,  # by topics, so the messages of a review don't count as a chat too
         "tutor": 2,
         "mocks": 0,
         "notes": 0,
     }
     assert days["2026-12-09"]["mocks"] == 1
-    assert (data["reviews"]["right30"], data["reviews"]["rated30"]) == (1, 1)
+    assert (data["reviews"]["right30"], data["reviews"]["done30"]) == (1, 2)
     strength = {row["key"]: row["count"] for row in data["reviews"]["strength"]}
-    # C1 was right after 18 days overdue, C2 is from box 5 (35 days) and C3 from box 1 (1 day)
-    assert strength == {"new": 0, "week": 1, "month": 1, "longer": 1, "waiting": 0, "retired": 0}
+    # Both came up for the first time today. W1-D1 is done and waits to be asked about.
+    assert strength == {"new": 1, "week": 2, "month": 0, "longer": 0, "learn": 0}
     assert data["mocks"] == [
         {
             "id": data["mocks"][0]["id"],
@@ -812,7 +579,8 @@ def test_a_problem_list_moves_on_once_every_problem_is_solved(client, leetcode, 
     # The plan itself is never changed: whoever keeps it ticks it.
     assert (home / "plan.md").read_text() == LEETCODE_PLAN
     # The tutor sees the same picture as Today.
-    snapshot = study_snapshot(load_config(home), TODAY)
+    config, when = load_config(home), skills.moment(TODAY)
+    snapshot = study_snapshot(config, skills.build(config, when), when)
     assert "Next: C1-D4 Reading" in snapshot
     assert "C1-D2 and C1-D3 are solved on LeetCode but not ticked in plan.md yet." in snapshot
 

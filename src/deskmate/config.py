@@ -32,12 +32,6 @@ class ConfigError(Exception):
 
 
 @dataclass(frozen=True)
-class DeckConfig:
-    path: Path
-    session_limit: int
-
-
-@dataclass(frozen=True)
 class LaneConfig:
     id: str
     name: str
@@ -84,7 +78,7 @@ class PapersConfig:
 @dataclass(frozen=True)
 class Config:
     folder: Path
-    deck: DeckConfig
+    review_topics: int  # the most topics in a day's review
     lanes: tuple[LaneConfig, ...]
     phases: tuple[PhaseConfig, ...]
     tutor: TutorConfig
@@ -105,12 +99,13 @@ class Config:
         return self.data / "chats"
 
     @property
-    def review_log(self) -> Path:
+    def card_log(self) -> Path:
+        """Cards rated in versions of Deskmate that had a deck. Read for the days studied."""
         return self.data / "reviews.jsonl"
 
     @property
     def skill_log(self) -> Path:
-        """How the learner did on each skill Buddy checked in a chat, one note per line."""
+        """How the learner did on each skill checked in a review or chat, one note per line."""
         return self.data / "skills.jsonl"
 
     @property
@@ -148,7 +143,6 @@ def load_config(folder: Path) -> Config:
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         raise ConfigError(f"Could not read {path}: {exc}") from exc
 
-    deck = _table(data, "deck")
     lanes = tuple(_lane(entry, folder) for entry in _tables(data, "lanes"))
     ids = [lane.id for lane in lanes]
     lessons = [lane for lane in lanes if lane.lessons]
@@ -162,10 +156,7 @@ def load_config(folder: Path) -> Config:
         raise ConfigError("Every [[lanes]] entry needs its own id.")
     return Config(
         folder=folder,
-        deck=DeckConfig(
-            path=_path(_text(deck, "file", "[deck]"), folder),
-            session_limit=_session_limit(deck),
-        ),
+        review_topics=_review_topics(data),
         lanes=lanes,
         phases=tuple(_phase(entry) for entry in _tables(data, "phases")),
         tutor=_tutor(data, folder),
@@ -179,10 +170,10 @@ def _path(value: str, base: Path) -> Path:
     return base / Path(value).expanduser()
 
 
-def _table(data: dict[str, Any], key: str, *, required: bool = True) -> dict[str, Any]:
-    value = data.get(key, None if required else {})
+def _table(data: dict[str, Any], key: str) -> dict[str, Any]:
+    value = data.get(key, {})
     if not isinstance(value, dict):
-        raise ConfigError(f"The settings need a [{key}] section.")
+        raise ConfigError(f"Write {key} as a [{key}] section.")
     return value
 
 
@@ -211,10 +202,10 @@ def _texts(entry: dict[str, Any], key: str, where: str) -> list[str]:
     return value
 
 
-def _session_limit(deck: dict[str, Any]) -> int:
-    value = deck.get("session_limit", 10)
-    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
-        raise ConfigError("[deck] session_limit must be a whole number above 0.")
+def _review_topics(data: dict[str, Any]) -> int:
+    value = _table(data, "review").get("topics_a_day", 5)
+    if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= 20:
+        raise ConfigError("[review] topics_a_day must be a whole number from 1 to 20.")
     return value
 
 
@@ -223,7 +214,7 @@ def _tutor(data: dict[str, Any], folder: Path) -> TutorConfig:
     if "buddy" in data and "tutor" in data:
         raise ConfigError("Your settings have both [buddy] and [tutor]. Keep only [buddy].")
     name = "tutor" if "tutor" in data else "buddy"
-    entry, where = _table(data, name, required=False), f"[{name}]"
+    entry, where = _table(data, name), f"[{name}]"
     return TutorConfig(
         also_read=tuple(_path(path, folder) for path in _texts(entry, "also_read", where)),
         model=_optional(entry, "model", where),
@@ -234,7 +225,7 @@ def _tutor(data: dict[str, Any], folder: Path) -> TutorConfig:
 
 
 def _activity(data: dict[str, Any], folder: Path) -> ActivityConfig:
-    entry = _table(data, "activity", required=False)
+    entry = _table(data, "activity")
     journal = _optional(entry, "journal", "[activity]")
     return ActivityConfig(
         journal=_path(journal, folder) if journal else None,
@@ -243,7 +234,7 @@ def _activity(data: dict[str, Any], folder: Path) -> ActivityConfig:
 
 
 def _papers(data: dict[str, Any], folder: Path) -> PapersConfig:
-    entry = _table(data, "papers", required=False)
+    entry = _table(data, "papers")
     return PapersConfig(
         folder=_path(_optional(entry, "folder", "[papers]") or "papers", folder),
         interests=tuple(_texts(entry, "interests", "[papers]")),
@@ -251,7 +242,7 @@ def _papers(data: dict[str, Any], folder: Path) -> PapersConfig:
 
 
 def _profiles(data: dict[str, Any]) -> dict[str, str]:
-    entry = _table(data, "profiles", required=False)
+    entry = _table(data, "profiles")
     unknown = sorted(set(entry) - set(PLATFORMS))
     if unknown:
         raise ConfigError(f"[profiles] knows {', '.join(PLATFORMS)}, not {', '.join(unknown)}.")

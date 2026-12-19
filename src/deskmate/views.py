@@ -119,6 +119,17 @@ def _item_view(lane: LaneConfig, item: Item, solved: frozenset[str]) -> dict[str
     }
 
 
+def item_material(lane: LaneConfig, item: Item) -> list[str]:
+    """What the plan gives to study an item from, a line for each: notes on disk, then links."""
+    notes = [path for ref in item.refs if (path := module(lane, ref))]
+    links = _resources(lane, item.code)
+    return [f"Notes: {path}" for path in notes] + [
+        f"{kind.capitalize()}: {each['title']} ({each['url']})"
+        for kind, entries in links.items()
+        for each in entries
+    ]
+
+
 def plan_groups(lane: LaneConfig, text: str) -> list[Group]:
     # The tutor writes every lesson as "Name: what it covers".
     return parse_plan(text, lane.section, titled=lane.lessons)
