@@ -4,7 +4,7 @@ import { Link, redirect, usePath } from "./router";
 import { Today } from "./Today";
 import { ThemeToggle } from "./Theme";
 
-// These bring the Markdown, math and chart code with them, so load each only when it's opened.
+// Today opens first, so load the code of the others only when they are opened.
 const Tutor = lazy(() => import("./Tutor"));
 const Review = lazy(() => import("./Review"));
 const Mocks = lazy(() => import("./Mocks"));

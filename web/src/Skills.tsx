@@ -14,6 +14,8 @@ import {
 } from "./api";
 import { count, shortDay } from "./dates";
 import { useLive } from "./live";
+import { Inline } from "./Markdown";
+import { plainText } from "./markup";
 import { Link } from "./router";
 import { useOpenChat } from "./useOpenChat";
 
@@ -119,9 +121,13 @@ function NextUp({ map, skills }: { map: SkillMap; skills: Map<string, Skill> }) 
             <ul className="next-skills">
               {waiting.map((topic) => (
                 <li key={topic.key}>
-                  <span className="skill-name">{topic.name}</span>
+                  <span className="skill-name">
+                    <Inline text={topic.name} />
+                  </span>
                   {topic.state && <StatePill state={topic.state} />}
-                  <p className="skill-why">{topic.why}</p>
+                  <p className="skill-why">
+                    <Inline text={topic.why ?? ""} />
+                  </p>
                 </li>
               ))}
             </ul>
@@ -164,7 +170,9 @@ function Week({ changes, skills }: { changes: SkillChange[]; skills: Map<string,
               <span className="change-mark" aria-hidden="true" />
               <div>
                 <p>{say}</p>
-                <p className="change-names">{named(list)}</p>
+                <p className="change-names">
+                  <Inline text={named(list)} />
+                </p>
               </div>
             </li>
           ))}
@@ -245,7 +253,9 @@ function Folded({ groups, ...props }: GroupProps & { groups: SkillGroup[] }) {
               ? `${count(units.length, "item")}, not started`
               : `${groups.length} groups, ${count(units.length, "item")}, not started`}
           </span>
-          <span className="folded-names">{groups.map((group) => group.name).join(" · ")}</span>
+          <span className="folded-names">
+            <Inline text={groups.map((group) => group.name).join("\u00a0· ")} links={false} />
+          </span>
         </span>
         <span className="folded-squares" aria-hidden="true">
           {units.map((unit) => (
@@ -276,7 +286,9 @@ function GroupTiles({
     <div className="skill-group">
       {named && (
         <div className="group-head">
-          <h4>{group.name}</h4>
+          <h4>
+            <Inline text={group.name} />
+          </h4>
           {area.lane !== null && <p>{`${started} of ${group.units.length} started`}</p>}
         </div>
       )}
@@ -333,7 +345,9 @@ function UnitTile({ unit, skills, open, controls, toggle }: UnitTileProps) {
           {unit.done && <span className="unit-done">Done</span>}
         </span>
       )}
-      <span className="unit-title">{unit.title}</span>
+      <span className="unit-title">
+        <Inline text={unit.title} links={false} />
+      </span>
       <span className="unit-foot">
         <span className="unit-state">{STATE_NAMES[unit.state]}</span>
         {skills.length > 1 && (
@@ -359,11 +373,13 @@ interface UnitDetailProps {
 function UnitDetail({ id, unit, skills, heading: Heading, close }: UnitDetailProps) {
   const sorted = [...skills].sort((a, b) => RANK[a.state] - RANK[b.state]);
   return (
-    <div className="panel unit-detail" id={id} role="region" aria-label={unit.title}>
+    <div className="panel unit-detail" id={id} role="region" aria-label={plainText(unit.title)}>
       <div className="unit-detail-head">
         <div>
           {unit.code && <p className="unit-code">{unit.code}</p>}
-          <Heading>{unit.title}</Heading>
+          <Heading>
+            <Inline text={unit.title} />
+          </Heading>
           {unit.done !== null && (
             <p className="note">{unit.done ? "Done in your plan" : "Not done in your plan yet"}</p>
           )}
@@ -448,7 +464,9 @@ function SkillRow({ skill }: { skill: Skill }) {
   return (
     <details className="skill">
       <summary>
-        <span className="skill-name">{skill.name}</span>
+        <span className="skill-name">
+          <Inline text={skill.name} links={false} />
+        </span>
         <span className="skill-checks">{skill.checks ? count(skill.checks, "check") : ""}</span>
         <StatePill state={skill.state} />
         <span className="skill-last">{skill.last ? shortDay(skill.last) : ""}</span>
@@ -460,10 +478,20 @@ function SkillRow({ skill }: { skill: Skill }) {
               <span className="evidence-day">{shortDay(evidence.at)}</span>
               <div>
                 <p>
-                  {evidence.link ? <Link to={evidence.link}>{evidence.what}</Link> : evidence.what}
+                  {evidence.link ? (
+                    <Link to={evidence.link}>
+                      <Inline text={evidence.what} links={false} />
+                    </Link>
+                  ) : (
+                    <Inline text={evidence.what} />
+                  )}
                   <span className="evidence-verdict">{verdictName(evidence)}</span>
                 </p>
-                {evidence.note && <p className="evidence-note">{evidence.note}</p>}
+                {evidence.note && (
+                  <p className="evidence-note">
+                    <Inline text={evidence.note} />
+                  </p>
+                )}
               </div>
             </li>
           ))}

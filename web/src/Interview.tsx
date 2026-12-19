@@ -14,9 +14,9 @@ import { Composer } from "./Composer";
 import { Microphone } from "./microphone";
 import { sentences, Speaker } from "./speaker";
 import { DeleteButton, isRunning, lastTutorText, Messages, useChat } from "./Conversation";
+import { Inline, Rich } from "./Markdown";
 import { mockName } from "./mockTypes";
 import { ScorecardView } from "./Parts";
-import { Rich } from "./Rich";
 import { Link, navigate } from "./router";
 
 /** The interview room: a lobby before it starts, the stage while it runs, the report after. */
@@ -69,7 +69,9 @@ function Title({ chat, kind }: { chat: Chat; kind?: string }) {
     <div className="interview-title">
       <p className="head-kind">{kind ?? mockName(chat.meta.type)}</p>
       {/* An interview's title is cut short for lists; its focus is the whole topic. */}
-      <h1>{chat.meta.focus || chat.title}</h1>
+      <h1>
+        <Inline text={chat.meta.focus || chat.title} />
+      </h1>
     </div>
   );
 }
@@ -107,8 +109,10 @@ function Lobby({ chat, error, sending, start, remove, settings }: LobbyProps) {
           <>
             {" "}
             It was set up from your chat{" "}
-            <Link to={`/buddy/${chat.source.id}`}>{chat.source.title}</Link>, and your interviewer
-            knows where you got stuck there.
+            <Link to={`/buddy/${chat.source.id}`}>
+              <Inline text={chat.source.title} links={false} />
+            </Link>
+            , and your interviewer knows where you got stuck there.
           </>
         )}
       </p>
@@ -257,11 +261,11 @@ function Stage({ chat, error, running, sending, send, stop, end, settings }: Sta
           <VoiceNote settings={settings} />
           {answer && (
             <p className="said">
-              <span>You:</span> {answer.text}
+              <strong>You:</strong> <Inline text={answer.text} />
             </p>
           )}
           <div className="question" aria-live="polite">
-            {text ? <Rich text={text} /> : null}
+            {text ? <Rich text={text} live={running} /> : null}
           </div>
           {reply?.state === "failed" && (
             <p className="inline-problem" role="alert">
@@ -401,7 +405,7 @@ function Report({ chat, error, act, remove }: ReportProps) {
       {card ? (
         <ScorecardView card={card} results={chat.results} />
       ) : (
-        <p className="panel empty-report">This interview ended without a scorecard.</p>
+        <p className="panel empty">This interview ended without a scorecard.</p>
       )}
       {error && (
         <p className="inline-problem" role="alert">

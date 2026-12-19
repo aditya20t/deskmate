@@ -126,7 +126,7 @@ a:hover {
 code {
   padding: 0.1em 0.35em;
   border-radius: 4px;
-  background: var(--track);
+  background: color-mix(in srgb, var(--ink) 8%, transparent); /* sits on any colour */
   font: 0.875em var(--mono);
   font-variant-ligatures: none;
 }
@@ -776,11 +776,11 @@ main {
 }
 
 .resources dd a + a,
-.resources dd span {
+.resources dd > span {
   margin-left: 0.5rem;
 }
 
-.resources dd span {
+.resources dd > span {
   color: var(--muted);
   font-size: 0.875rem;
 }
@@ -799,7 +799,7 @@ main {
   font-variant-numeric: tabular-nums;
 }
 
-.meter-block span {
+.meter-block p > span {
   color: var(--muted);
 }
 
@@ -1231,7 +1231,7 @@ a.solved {
   background: var(--accent-soft);
 }
 
-.tutor-page aside li span {
+.tutor-page aside li a > span {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
@@ -1284,7 +1284,8 @@ a.solved {
   overflow-wrap: anywhere;
 }
 
-.conversation-head > button {
+/* The word lines up with the edge, not the space around it. */
+.head-actions > .quiet:last-child {
   margin-right: -1.125rem;
 }
 
@@ -1321,13 +1322,11 @@ a.solved {
   justify-items: end;
 }
 
-.messages .learner p {
+.messages .learner .typed {
   max-width: 85%;
   padding: 0.625rem 1rem;
   border-radius: 12px;
   background: var(--accent-soft);
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
 }
 
 .step {
@@ -1614,7 +1613,7 @@ main:has(.conversation) {
 /* KaTeX sets an inline formula as a row of inline-blocks, and the browser may break a line after
    any of them, even before a full stop. Setting the last one inline looks the same, but keeps
    what follows the formula ("$x$." or "$n$-th") on its line, as for any word. */
-.rich :not(.katex-display) > .katex > .katex-html > .katex-base:last-child {
+:not(.katex-display) > .katex > .katex-html > .katex-base:last-child {
   display: inline;
 }
 
@@ -1639,6 +1638,28 @@ main:has(.conversation) {
 .rich th {
   background: var(--surface);
   font-weight: 600;
+}
+
+/* What the learner types: lines as close as they were typed. */
+.typed {
+  gap: 0.625rem;
+  line-height: 1.5;
+}
+
+/* A formula KaTeX can't read, as it was written. */
+.katex-error {
+  font: 0.9em var(--mono);
+  overflow-wrap: anywhere;
+}
+
+/* How a message will look, above the box it is typed in. */
+.preview {
+  max-height: 12rem;
+  overflow-y: auto;
+  padding: 0.625rem 0.875rem;
+  border: 1px dashed var(--control);
+  border-radius: 8px;
+  overscroll-behavior: contain;
 }
 
 /* Update notice */
@@ -2451,12 +2472,12 @@ button.link:hover {
   border-left: 2px solid var(--line);
   color: var(--muted);
   font-size: 0.9375rem;
-  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
 }
 
-.said span {
+.said > strong:first-child {
   color: var(--ink);
   font-weight: 600;
 }
@@ -3774,8 +3795,28 @@ button.link:hover {
     min-height: calc(100dvh - 12rem);
   }
 
-  .conversation-head > button {
+  .head-actions > .quiet:last-child,
+  .stage-tools > button {
     margin-right: -1rem;
+  }
+
+  .head-actions > .quiet:first-child {
+    margin-left: -1.125rem;
+  }
+
+  .review-topics .review-where {
+    margin-left: 0;
+  }
+
+  /* Who is speaking, then the switches on a line of their own. */
+  .stage-head {
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
+  }
+
+  .stage-tools {
+    flex: 1 0 100%;
+    justify-content: space-between;
   }
 
   .brand {
@@ -3889,10 +3930,6 @@ button.link:hover {
 
   .paper-list li {
     flex-direction: column;
-  }
-
-  .paper-actions {
-    margin-left: -1.125rem;
   }
 
   .conversation-head {

@@ -10,9 +10,8 @@ import {
   type TutorReply,
 } from "./api";
 import { longDay, onDay } from "./dates";
-import { Inline } from "./Markdown";
+import { Inline, Rich } from "./Markdown";
 import { mockName } from "./mockTypes";
-import { Rich } from "./Rich";
 import { Link } from "./router";
 
 export interface PartActions {
@@ -36,7 +35,12 @@ export function Reply({ reply, actions }: { reply: TutorReply; actions: PartActi
             live={reply.state === "running" && index === groups.length - 1}
           />
         ) : (
-          <Part key={index} part={group} actions={actions} />
+          <Part
+            key={index}
+            part={group}
+            actions={actions}
+            live={reply.state === "running" && index === groups.length - 1}
+          />
         ),
       )}
       {thinking && <p className="step thinking">Thinking</p>}
@@ -69,10 +73,14 @@ function stepRuns(parts: ReplyPart[]): (ReplyPart | string[])[] {
 function Steps({ steps, live }: { steps: string[]; live: boolean }) {
   return (
     <details className="steps">
-      <summary>{live ? steps.at(-1) : stepsDone(steps)}</summary>
+      <summary>
+        <Inline text={live ? (steps.at(-1) ?? "") : stepsDone(steps)} links={false} />
+      </summary>
       <ol>
         {steps.map((step, index) => (
-          <li key={index}>{step}</li>
+          <li key={index}>
+            <Inline text={step} />
+          </li>
         ))}
       </ol>
     </details>
@@ -123,12 +131,25 @@ function lowerFirst(text: string): string {
   return text.charAt(0).toLowerCase() + text.slice(1);
 }
 
-function Part({ part, actions }: { part: ReplyPart; actions: PartActions }) {
+function Part({
+  part,
+  actions,
+  live,
+}: {
+  part: ReplyPart;
+  actions: PartActions;
+  /** Still being written. */
+  live: boolean;
+}) {
   switch (part.kind) {
     case "text":
-      return <Rich text={part.text} />;
+      return <Rich text={part.text} live={live} />;
     case "step":
-      return <p className="step">{part.text}</p>;
+      return (
+        <p className="step">
+          <Inline text={part.text} />
+        </p>
+      );
     case "change":
       return <Change part={part} answer={actions.answer} />;
     case "reviewed":
@@ -140,7 +161,9 @@ function Part({ part, actions }: { part: ReplyPart; actions: PartActions }) {
         <div className="attachment">
           <div>
             <p className="attachment-kind">Saved to your papers</p>
-            <p className="attachment-title">{part.title}</p>
+            <p className="attachment-title">
+              <Inline text={part.title} />
+            </p>
             <p className="attachment-note">
               {[authors(part.authors), part.published.slice(0, 4), `${part.pages} pages`]
                 .filter(Boolean)
@@ -197,7 +220,9 @@ export function ScorecardView({ card, results }: { card: Scorecard; results?: To
               <li key={result.topic} data-verdict={result.verdict}>
                 <span className="topic-verdict">{OUTCOMES[result.verdict]}</span>
                 <div>
-                  <p className="topic-name">{result.topic}</p>
+                  <p className="topic-name">
+                    <Inline text={result.topic} />
+                  </p>
                   <Rich text={result.note} />
                 </div>
               </li>
@@ -236,7 +261,9 @@ function Reviewed({ topic }: { topic: ReviewTopic }) {
     <div className="reviewed" data-verdict={topic.verdict}>
       <p>
         <span className="topic-verdict">{OUTCOMES[topic.verdict]}</span>
-        <span className="topic-name">{topic.name}</span>
+        <span className="topic-name">
+          <Inline text={topic.name} />
+        </span>
         {topic.back && <span className="reviewed-back">back {onDay(topic.back)}</span>}
       </p>
       {topic.note && <Rich text={topic.note} />}
@@ -254,7 +281,9 @@ function DayPlanCard({ part }: { part: Extract<ReplyPart, { kind: "dayplan" }> }
         <ul>
           {part.items.map((item, index) => (
             <li key={`${String(index)}-${item.text}`}>
-              <span>{item.text}</span>
+              <span>
+                <Inline text={item.text} />
+              </span>
               <span className="day-meta">
                 {item.carried && <span className="carried">carried over</span>}
                 <span>{item.minutes} min</span>
@@ -263,7 +292,7 @@ function DayPlanCard({ part }: { part: Extract<ReplyPart, { kind: "dayplan" }> }
           ))}
         </ul>
         <p className="attachment-note">
-          {start} {part.minutes} min.{part.note && ` ${part.note}`}
+          {start} {part.minutes} min. <Inline text={part.note} />
         </p>
       </div>
       <Link to="/" className="button">
@@ -389,7 +418,9 @@ function MockCard({ part }: { part: MockPart }) {
     <div className="attachment" data-state={part.state}>
       <div>
         <p className="attachment-kind">{kind}</p>
-        <p className="attachment-title">{part.focus || part.title}</p>
+        <p className="attachment-title">
+          <Inline text={part.focus || part.title} />
+        </p>
         <p className="attachment-note">{note}</p>
       </div>
       {action}

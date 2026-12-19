@@ -237,7 +237,7 @@ uv run deskmate ~/study --no-open   # API on port 8321
 cd web && npm run dev                # page with live reload
 
 uv run pytest && uv run ruff check && uv run ruff format --check
-cd web && npm run lint && npm run build
+cd web && npm run lint && npm test && npm run build
 ```
 
 After an update, the page asks you to reload, or to restart `deskmate` if the server changed.

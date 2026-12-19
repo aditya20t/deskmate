@@ -19,6 +19,7 @@ from .config import Config, LaneConfig
 from .files import StudyFileError, read_text, write_text
 from .plan import Item, SectionNotFound, label, plain
 from .progress import activity
+from .shorten import shorten
 from .views import item_done, plan_groups, solved_problems
 
 KINDS = ("lane", "reviews", "task")
@@ -133,8 +134,8 @@ def save_plan(
         "date": day.isoformat(),
         "made": now(),
         "chat": chat,
-        "start": _clip(start, 40),
-        "note": _clip(note, 300),
+        "start": shorten(start, 40),
+        "note": shorten(note, 300),
         "items": kept,
     }
     config.days.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -247,7 +248,7 @@ def _item(config: Config, day: date, raw: dict[str, Any], finished: _Done) -> di
     if kind not in KINDS:
         raise PlanError(f"An item's kind is one of {', '.join(KINDS)}.")
     minutes = max(1, min(MAX_MINUTES, _number(raw.get("minutes"), 30)))
-    text = _clip(str(raw.get("text", "")), _TEXT)
+    text = shorten(str(raw.get("text", "")), _TEXT)
     if kind == "reviews":
         when = skills.moment(day)
         left = review.overview(config, skills.build(config, when), when)["left"]
@@ -394,11 +395,6 @@ def _date(text: str) -> date | None:
         return date.fromisoformat(text)
     except ValueError:
         return None
-
-
-def _clip(text: str, limit: int) -> str:
-    text = " ".join(str(text).split())
-    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
 def _day(day: date) -> str:

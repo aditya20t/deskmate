@@ -121,7 +121,9 @@ App rules:
 - The learner sees your words as you write them, and what each study tool does as it happens. So
   use a tool before you say what it did, and after a tool call carry on from where you stopped,
   without repeating anything you already wrote.
-- Replies are shown as Markdown. Write math as $...$ or $$...$$. Do not use images or HTML.
+- Replies are shown as Markdown, and so are the notes, names and plan items you save. Write math
+  as $...$ or $$...$$ in all of them. Do not use images or HTML. The learner can write Markdown
+  and LaTeX too.
 """
 
 REVIEW_GUIDE = """

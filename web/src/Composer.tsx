@@ -1,5 +1,15 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type RefObject,
+} from "react";
 import type { Delivery, Hearing } from "./api";
+import { Typed } from "./Markdown";
+import { hasMarkup } from "./markup";
 import { type HandsFree, Mic, type MicHandle } from "./Mic";
 
 /** Seconds of quiet before a hands-free answer starts counting down to being sent. */
@@ -35,9 +45,11 @@ export function Composer(props: ComposerProps) {
   const [sendWhenFree, setSendWhenFree] = useState(false); // spoken hands-free over a reply
   const [waiting, setWaiting] = useState(false); // asked hands-free not to send this one yet
   const [countdown, setCountdown] = useState<number | null>(null);
+  const composer = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const mic = useRef<MicHandle>(null);
   const live = hearing === null ? null : hearing.text;
+  useEndInView(composer);
 
   useEffect(() => {
     // Phones open the keyboard on focus, which would cover the conversation.
@@ -108,7 +120,7 @@ export function Composer(props: ComposerProps) {
 
   const shown = micError || error;
   return (
-    <div className="composer">
+    <div className="composer" ref={composer}>
       {props.actions && <div className="chat-actions">{props.actions}</div>}
       {shown && (
         <p className="inline-problem" role="alert">
@@ -135,6 +147,7 @@ export function Composer(props: ComposerProps) {
           Spoken: {delivery(voice)}. Edit the text if a word came out wrong.
         </p>
       )}
+      {live === null && <Preview text={text} />}
       <div className="composer-row">
         <textarea
           ref={box}
@@ -191,6 +204,42 @@ export function Composer(props: ComposerProps) {
       </div>
     </div>
   );
+}
+
+/** How a message will look, while it has math, code or other formatting in it. */
+export function Preview({ text }: { text: string }) {
+  const shown = useDeferredValue(text); // typing never waits for it
+  const preview = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    // What is being typed is mostly at the end.
+    if (preview.current) preview.current.scrollTop = preview.current.scrollHeight;
+  }, [shown]);
+  if (!hasMarkup(shown)) return null;
+  return (
+    <div className="preview" role="group" aria-label="Preview" ref={preview}>
+      <Typed text={shown} unfinished="show" />
+    </div>
+  );
+}
+
+/** Keeps the end of the chat in sight as the message box or its preview grows over it. */
+function useEndInView(composer: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const element = composer.current;
+    if (!element) return;
+    let height = element.offsetHeight;
+    const observer = new ResizeObserver(() => {
+      const grown = element.offsetHeight - height;
+      height = element.offsetHeight;
+      const end = document.documentElement.scrollHeight;
+      const below = end - window.innerHeight - window.scrollY;
+      if (grown > 0 && below > 0 && below <= grown + 1) window.scrollTo(0, end);
+    });
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+    };
+  }, [composer]);
 }
 
 function joined(before: string, after: string): string {
