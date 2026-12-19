@@ -18,6 +18,16 @@ export interface PlanItem {
   read: Resource[];
   /** The chat this item was studied in, on Today. */
   chat?: string;
+  /** How far it is, on Today, once Buddy has split it into pieces. */
+  pieces?: Pieces | null;
+}
+
+/** An item split into pieces of 10 to 15 minutes. */
+export interface Pieces {
+  done: number;
+  total: number;
+  /** The next one to do, or "" when all are done. */
+  next: string;
 }
 
 export interface Lane {
@@ -83,6 +93,18 @@ export interface TodayData {
   /** Recent study sessions left without a wrap-up, newest first. */
   unwrapped: { id: string; title: string; updated: string }[];
   lookBack: LookBack | null;
+  /** What a few minutes are best spent on, or null when every item is done. */
+  short: ShortSitting | null;
+}
+
+/** An item to get on with in a few minutes, one piece of it. */
+export interface ShortSitting {
+  lane: string;
+  key: string;
+  name: string;
+  /** Its next piece, or "" until Buddy has split it. */
+  piece: string;
+  minutes: number;
 }
 
 /** A cycle ending or just ended, to look back at with the tutor. */
@@ -107,6 +129,10 @@ export interface DayPlanItem {
   carried?: string;
   /** The chat it was started in from Today, while that chat exists. */
   chat?: string;
+  /** For a lane item: today's plan is one piece of it, not all of it. */
+  piece?: boolean;
+  /** How far the lane item is, once it is split into pieces. */
+  pieces?: Pieces | null;
 }
 
 /** A day's plan, made with the tutor. */
@@ -229,6 +255,7 @@ export type ReplyPart =
       state: "waiting" | "allowed" | "declined";
     }
   | ({ kind: "reviewed" } & ReviewTopic)
+  | { kind: "pieces"; pieces: string[] }
   | MockPart
   | {
       kind: "paper";
@@ -545,9 +572,12 @@ export const api = {
   chooseTutor: (app: TutorApp) => request<{ tutor: TutorApp }>("/api/tutor-app", { app }),
   setDone: (lane: string, key: string, done: boolean) =>
     request<Lane>(`/api/lanes/${encodeURIComponent(lane)}/items/${key}`, { done }),
-  /** The chat a lane's item was studied in, or a new one for it. */
-  studyItem: (lane: string, key: string) =>
-    request<{ chat: string }>(`/api/lanes/${encodeURIComponent(lane)}/items/${key}/study`, {}),
+  /** The chat a lane's item was studied in, or a new one for it. With ``minutes``, Buddy goes
+   * straight to its next piece there and keeps to that time. */
+  studyItem: (lane: string, key: string, minutes = 0) =>
+    request<{ chat: string }>(`/api/lanes/${encodeURIComponent(lane)}/items/${key}/study`, {
+      minutes,
+    }),
   chats: () => request<ChatSummary[]>("/api/chats"),
   chat: (chat: string) => request<Chat>(`/api/chats/${chat}`),
   /** Start a chat; it can carry on from an imported chat. */

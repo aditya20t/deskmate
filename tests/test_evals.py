@@ -14,7 +14,15 @@ from deskmate.chats import ChatStore
 from deskmate.config import load_config
 from evals import folder, mark, report, talk
 from evals.known import KNOWN
-from evals.scenarios import SCENARIOS, Scenario, house_rules, one_question, words
+from evals.scenarios import (
+    SCENARIOS,
+    Scenario,
+    first_piece_only,
+    house_rules,
+    one_question,
+    split_into,
+    words,
+)
 from evals.talk import Broken, Reply, Talk, converse
 
 TODAY = date(2027, 1, 14)
@@ -111,6 +119,21 @@ async def test_a_review_opens_by_itself(study):
     found = await converse(scenario, study, TODAY, nobody)
     assert [reply.said for reply in found.replies] == ["Let's start today's review.", "A hint?"]
     assert "Precision and recall" in FakeClaude.prompts[0]
+
+
+async def test_a_short_sitting_opens_on_a_plan_item(study):
+    FakeClaude.texts = ["What is a softmax?", "Right."]
+    scenario = Scenario("s", "about", lines=("It makes probabilities.",), short=True)
+    found = await converse(scenario, study, TODAY, nobody)
+    assert found.replies[0].said == (
+        "I have 15 minutes. Let's do one piece of W1-C3 Softmax and temperature."
+    )
+    assert found.pieces == []
+    assert split_into(2, 6)(found) == "Split into 0 pieces."
+    found.pieces = [{"text": "A", "done": "2026-12-19"}, {"text": "B", "done": ""}]
+    assert split_into(2, 6)(found) == first_piece_only(found) == ""
+    found.pieces[1]["done"] = "2026-12-19"
+    assert first_piece_only(found) == "Finished pieces: [1, 2]."
 
 
 async def test_changes_are_approved_and_shown(study):

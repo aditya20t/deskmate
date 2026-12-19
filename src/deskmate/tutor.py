@@ -40,6 +40,7 @@ from . import (
     claude_history,
     codex_tutor,
     lookback,
+    pieces,
     review,
     skills,
     transcript,
@@ -351,7 +352,7 @@ class _Connection:
             model=config.tutor.model,
             system_prompt=self.setup.prompt,
             tools=TOOLS,
-            mcp_servers={tutor_tools.SERVER: tutor_tools.server(self.current, chat.kind)},
+            mcp_servers={tutor_tools.SERVER: tutor_tools.server(self.current, chat)},
             setting_sources=["project"],
             strict_mcp_config=True,
             hooks={"PreToolUse": [HookMatcher(hooks=[gate])]},
@@ -417,13 +418,28 @@ class Tutor:
         chat = Chat.new(title, kind=kind, meta=meta)
         return self._send(chat, text, None, prompted)
 
-    def study(self, lane: str, key: str, code: str, label: str) -> str:
+    def study(self, lane: str, key: str, code: str, label: str, minutes: int = 0) -> str:
         """The chat for an item of a lane: the newest one started for it, so that coming back
-        carries on where it left off, or else a new one named after the item."""
-        chats = self._store().list()
+        carries on where it left off, or else a new one named after the item. ``minutes`` is how
+        long the learner has when that is enough for a piece of it only: Buddy then goes straight
+        to the next piece and keeps to that time."""
         item = {"lane": lane, "key": key, "code": code}
+        meta: dict[str, Any] = {"item": item}
         opener = f"Let's study {label}."
-        found = item_chat(chats, lane, key, code)
+        found = self._studied_in(item, opener, label)
+        if found and minutes:
+            self._sit_down(self.chat(found), minutes)
+        if found:
+            return found
+        if minutes:
+            opener = f"I have {minutes} minutes. Let's do one piece of {label}."
+            meta["sitting"] = pieces.sitting(minutes, messages=2)
+        return self.start(opener, meta=meta, prompted=True, title=label).id
+
+    def _studied_in(self, item: dict[str, str], opener: str, label: str) -> str:
+        """The chat an item was studied in before, or ""."""
+        chats = self._store().list()
+        found = item_chat(chats, item["lane"], item["key"], item["code"])
         if found:
             return found
         # A chat started for the item before chats kept their item: it carries on, renamed.
@@ -434,7 +450,22 @@ class Tutor:
                 chat.title = title_for(label)
                 self._store().save(chat)
                 return chat.id
-        return self.start(opener, meta={"item": item}, prompted=True, title=label).id
+        return ""
+
+    def _sit_down(self, chat: Chat, minutes: int) -> None:
+        """Go on with the next piece of the chat's item for ``minutes``. When Buddy already asked
+        for that and the learner hasn't answered yet, the chat only opens, with a new clock."""
+        if chat.id in self._turns:
+            return
+        count = len(chat.messages)
+        last = chat.messages[-1] if chat.messages else {}
+        waiting = chat.meta.get("sitting", {}).get("messages") == count
+        if waiting and last.get("state") == "done":
+            chat.meta["sitting"] = pieces.sitting(minutes, count)
+            self._store().save(chat)
+        else:
+            chat.meta["sitting"] = pieces.sitting(minutes, count + 2)
+            self._send(chat, f"I have {minutes} minutes. Let's do the next piece.", None, True)
 
     def review(self, keys: list[str]) -> str:
         """The review chat for these topics, or with none given, for what is due: the one under
@@ -669,6 +700,7 @@ class Tutor:
             chat.session = ""
             chat.snapshot = ""
             chat.meta.pop("profile", None)  # a new session has seen neither
+            chat.meta["tools"] = tutor_tools.tool_names(chat)
             history = _history(chat.messages)
             source = chat.meta.get("continues")
             if not history and source:
@@ -709,6 +741,10 @@ class Tutor:
             if topic:  # a new session doesn't know the open topic yet
                 blocks.append(f"<review>\n{topic}\n</review>")
             blocks.append(f"<review_progress>{review.progress(chat)}</review_progress>")
+        if chat.meta.get("item"):
+            blocks.append(f"<item_pieces>{pieces.describe(chat)}</item_pieces>")
+            if used := pieces.clock(chat):
+                blocks.append(f"<sitting_clock>{used}</sitting_clock>")
         about = chat.meta.get("skill")
         if about and not chat.messages and about["id"] in built.skills:
             brief = review.learn_brief(built, about["id"], when)
@@ -733,7 +769,9 @@ class Tutor:
         if not chat.session or chat.meta.get("app", "claude") != app:
             return False
         if app == "codex":
-            return codex_tutor.has_thread(chat.session)
+            # A thread keeps the tools it started with, so new ones need a new thread.
+            same = chat.meta.get("tools") == tutor_tools.tool_names(chat)
+            return same and codex_tutor.has_thread(chat.session)
         return get_session_info(chat.session, str(config.folder)) is not None
 
     async def _run(self, turn: Turn, config: Config, prompt: str) -> None:

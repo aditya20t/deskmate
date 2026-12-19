@@ -9,7 +9,7 @@ import {
   type TopicResult,
   type TutorReply,
 } from "./api";
-import { longDay, onDay } from "./dates";
+import { count, longDay, onDay } from "./dates";
 import { Inline, Rich } from "./Markdown";
 import { mockName } from "./mockTypes";
 import { Link } from "./router";
@@ -96,6 +96,7 @@ const STEP_KINDS: StepKind[] = [
   [/^Looked through /, (n) => `looked through your files${times(n)}`],
   [/^Changed /, (n, first) => (n === 1 ? lowerFirst(first) : `changed ${n} files`)],
   [/^Saving the paper/, () => "saved the paper"],
+  [/^Finished piece /, (n, first) => (n === 1 ? lowerFirst(first) : `finished ${n} pieces`)],
   [/^Updated your coding profiles/, () => "updated your coding profiles"],
   [
     /^Noted on your skill map/,
@@ -154,6 +155,8 @@ function Part({
       return <Change part={part} answer={actions.answer} />;
     case "reviewed":
       return <Reviewed topic={part} />;
+    case "pieces":
+      return <PiecesCard pieces={part.pieces} />;
     case "mock":
       return <MockCard part={part} />;
     case "paper":
@@ -298,6 +301,25 @@ function DayPlanCard({ part }: { part: Extract<ReplyPart, { kind: "dayplan" }> }
       <Link to="/" className="button">
         See it on Today
       </Link>
+    </div>
+  );
+}
+
+/** How Buddy split a plan item; Today shows how far it is. */
+function PiecesCard({ pieces }: { pieces: string[] }) {
+  return (
+    <div className="attachment pieces-card">
+      <div>
+        <p className="attachment-kind">Split into {count(pieces.length, "piece")}</p>
+        <ol>
+          {pieces.map((piece) => (
+            <li key={piece}>
+              <Inline text={piece} />
+            </li>
+          ))}
+        </ol>
+        <p className="attachment-note">10 to 15 minutes each. Stop after any of them.</p>
+      </div>
     </div>
   );
 }

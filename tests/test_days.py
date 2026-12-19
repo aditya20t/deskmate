@@ -425,3 +425,72 @@ def test_the_tutor_ticks_a_task_by_its_text(home):
         days.tick_task(config(home), TODAY, "C1-D7", True)
     with pytest.raises(days.PlanError, match="no plan for today"):
         days.tick_task(config(home), TODAY + timedelta(days=1), "Read section 3", True)
+
+
+def piece_done(home, when: date, code: str, *, lane: str = "dsa", total: int = 2) -> None:
+    """A chat for a lane's item, with its first piece finished that day."""
+    made = [{"text": f"Part {n}", "done": ""} for n in range(1, total + 1)]
+    made[0]["done"] = str(when)
+    chat(home, when, item={"lane": lane, "key": "", "code": code}, pieces=made)
+
+
+def test_one_piece_of_an_item_ticks_once_a_piece_is_finished_that_day(home):
+    piece_done(home, day(1), "C1-D7")
+    items = [
+        {"kind": "lane", "lane": "dsa", "item": "C1-D7", "minutes": 15, "piece": True},
+        {"kind": "lane", "lane": "dsa", "item": "C1-D8", "minutes": 40},
+    ]
+    plan = days.save_plan(config(home), TODAY, items)
+    assert plan["items"][0]["text"] == "One piece of DSA: C1-D7 Sliding window"
+    # The piece finished yesterday doesn't count for today.
+    assert [item["done"] for item in plan["items"]] == [False, False]
+    piece_done(home, TODAY, "C1-D7")
+    piece_done(home, TODAY, "C1-D8")
+    # A plan to finish an item isn't done by a piece of it.
+    again = days.check_in(config(home), TODAY)["plan"]
+    assert [item["done"] for item in again["items"]] == [True, False]
+    assert again["done"] == 1
+    # It stays done the day after, so it isn't carried over as missed.
+    previous = days.check_in(config(home), TODAY + timedelta(days=1))["previous"]
+    assert [item["done"] for item in previous["items"]] == [True, False]
+
+
+def short(home, plan=None):
+    chats = ChatStore(home / ".deskmate" / "chats").list()
+    return days.short_sitting(config(home), plan, chats, frozenset())
+
+
+def test_a_short_sitting_goes_to_the_plan_then_to_what_was_studied_last(home):
+    first = short(home)
+    assert (first["lane"], first["name"], first["piece"], first["minutes"]) == (
+        "dsa",
+        "C1-D7 Sliding window",
+        "",
+        15,
+    )
+    # An item under way comes before one not started, with its next piece.
+    piece_done(home, day(1), "C1-D8")
+    assert (short(home)["name"], short(home)["piece"]) == ("C1-D8 Stack", "Part 2")
+    # Today's plan comes before both. Reviews and tasks on it have their own way in.
+    items = [
+        {"kind": "task", "text": "Watch the video", "minutes": 20},
+        {"kind": "lane", "lane": "nlp", "item": "BPE from scratch", "minutes": 40},
+    ]
+    plan = days.save_plan(config(home), TODAY, items)
+    assert (short(home, plan)["lane"], short(home, plan)["name"]) == ("nlp", "BPE from scratch")
+    # Once that is done, it goes on with what was studied last.
+    (home / "nlp.md").write_text(NLP.replace("[ ] BPE", "[x] BPE"))
+    plan = days.check_in(config(home), TODAY)["plan"]
+    assert short(home, plan)["name"] == "C1-D8 Stack"
+
+
+def test_a_short_sitting_skips_an_item_that_only_waits_for_its_tick(home):
+    piece_done(home, day(1), "C1-D7", total=1)
+    assert short(home)["name"] == "C1-D8 Stack"
+
+
+def test_there_is_no_short_sitting_once_every_item_is_done(home):
+    for name in ("plan.md", "nlp.md"):
+        (home / name).write_text((home / name).read_text().replace("[ ]", "[x]"))
+    chat(home, day(1), item={"lane": "gone", "key": "x", "code": "Z1"})
+    assert short(home) is None

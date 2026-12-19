@@ -56,6 +56,10 @@ def home(tmp_path):
     return tmp_path
 
 
+def days_done(config):
+    return review.days_done(config, ChatStore(config.chats).list())
+
+
 def notes(home, *entries):
     """Buddy's notes, each as (skill, verdict, day in December, extra fields)."""
     lines = [
@@ -214,7 +218,7 @@ def test_finishing_topics_moves_the_review_on_until_it_is_done(home):
     assert view["later"] == view["more"] == 3
     assert "Masks" not in [t.name for t in review.due(built(home), WHEN)]
     assert "Masks" in names(home, WHEN + timedelta(days=1))
-    assert review.days_done(load_config(home)) == {"2026-12-16"}
+    assert days_done(load_config(home)) == {"2026-12-16"}
 
 
 def test_a_topic_cannot_be_finished_before_the_ones_ahead_of_it(home):
@@ -282,7 +286,7 @@ def test_chosen_topics_are_reviewed_whether_due_or_not(home):
     assert review.current(store.list(), WHEN.date()) is None  # it isn't the day's review
     assert overview(home)["chat"] == ""
     finish(home, chat, 1, "strong")
-    assert review.days_done(load_config(home)) == set()
+    assert days_done(load_config(home)) == set()
     assert review.current(store.list(), WHEN.date(), ["skill:masks"]) is None
 
 
@@ -396,6 +400,6 @@ def test_progress_counts_checks_and_the_cards_rated_before(home):
         {"day": "2026-12-02", "right": False},
         {"day": "2026-12-14", "right": True},
     ]
-    assert review.days_done(config) == {"2026-12-01", "2026-12-02"}
+    assert days_done(config) == {"2026-12-01", "2026-12-02"}
     strength = {each["key"]: each["count"] for each in review.strength(built(home), WHEN)}
     assert strength == {"new": 4, "week": 2, "month": 0, "longer": 0, "learn": 1}

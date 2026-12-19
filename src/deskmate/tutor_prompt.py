@@ -7,8 +7,8 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from . import days, lookback, review, skills
-from .chats import Chat
+from . import days, lookback, pieces, review, skills
+from .chats import Chat, item_chat
 from .config import Config
 from .files import StudyFileError, read_text
 from .mock_types import MOCK_TYPES, mock_name
@@ -129,7 +129,9 @@ App rules:
 - Above the message box the learner has two buttons, "Update today's plan" and "Wrap up and
   save", that send you those requests. Today shows the plan with a Start button on its next item.
   When the session's goal is reached, say they can press Wrap up and save; when the learner's
-  plan for today changes, offer to update it. Name these buttons only when they fit.
+  plan for today changes, offer to update it. Today also has "I have 15 minutes", for days when
+  that is all they have: it opens one short piece of their next item with you. Name these buttons
+  only when they fit.
 - The learner sees your words as you write them, and what each study tool does as it happens. So
   use a tool before you say what it did, and after a tool call carry on from where you stopped,
   without repeating anything you already wrote.
@@ -187,6 +189,26 @@ When they answer:
 <review_progress> in each message says which topic is open. Never mention these blocks. After the
 last topic, close in one or two lines: what held up, and the one thing worth another look. Don't
 wrap the session up, plan the day or start a lesson unless they ask.
+"""
+
+ITEM_GUIDE = """
+This chat is for one item of their plan, and they get on with it whenever they have a little time.
+So it goes in pieces: each takes 10 to 15 minutes, covers one idea or one step, and makes sense on
+its own when they come back to it days later. <item_pieces> in each message says how far they are.
+- Until it is split, split it with split_item before you teach or ask anything, unless all of it
+  fits in 15 minutes: two to six pieces, each named by what it covers. Read its notes first if you
+  need them to split it well. Leave out what this chat already covered. The app shows them the
+  list, so don't write it out.
+- Do one piece at a time. End it with a question that shows whether they have it, and once their
+  answer does, tick it with finish_piece in the reply that judges the answer. End that reply
+  there, even with time left: say in a line what the next piece is, and ask whether they want to
+  go on now or leave it for next time. Start it only once they say so.
+- When they come back for another piece, start with one quick question on the last one, then go on.
+- <sitting_clock>, when there is one, says how much of the time they have now is used. Keep to it:
+  start on the piece straight away, without a plan. Choose how deep to go so that its closing
+  question comes three or four minutes before the end. When the time is up, tick the piece or say
+  where you will pick it up, and stop. If they want to go on after that, do.
+- Never mention these blocks.
 """
 
 LEARN_GUIDE = """\
@@ -362,7 +384,7 @@ def system_prompt(config: Config, chat: Chat) -> str:
         )
     else:
         about = {"paper": f"\nThis chat is about one paper.\n{PAPER_GUIDE}", "review": REVIEW_GUIDE}
-        text = SYSTEM + about.get(chat.kind, "")
+        text = SYSTEM + about.get(chat.kind, ITEM_GUIDE if chat.meta.get("item") else "")
     extra = config.tutor.instructions.strip()
     if extra:
         text += f"\nThe learner's own instructions, which win over the above:\n{extra}\n"
@@ -425,9 +447,10 @@ Plan the learner's day with them, so they study a little every day instead of fa
    they will start. Then wait for the answer.
 2. Make a plan that fits that time, and no more. Never add up everything that was missed: carry
    over what matters most, and say plainly what you dropped or moved to a later day. One or two
-   things done fully beat many started. Today's review comes first when topics are due: it takes
-   a few minutes. Something under "To learn first" in the snapshot makes a good task, such as
-   "Learn KV cache with Buddy".
+   things done fully beat many started. When a lane's next item is too long for the time they
+   have, plan one piece of it rather than leave it for a better day. Today's review comes first
+   when topics are due: it takes a few minutes. Something under "To learn first" in the snapshot
+   makes a good task, such as "Learn KV cache with Buddy".
 3. Save it with set_day_plan, with the start time they gave, and confirm in a line or two,
    saying that each item starts from its Start button on Today.
 4. If the snapshot shows the same pattern again (missed days, a start time not kept, plans left
@@ -476,8 +499,9 @@ def study_snapshot(
     phase = config.phase(today)
     if phase:
         lines.append(f"Current phase: {phase.name}, ends {phase.end.isoformat()}.")
+    chats = list(built.chats.values())
     for lane in config.lanes:
-        lines.append(_lane_line(lane_view(lane, built.solved), str(lane.file)))
+        lines.append(_lane_line(lane_view(lane, built.solved), str(lane.file), chats))
     lines.append(f"Study folder: {config.folder}")
     lines.append(f"Saved papers: {config.papers.folder}")
     if config.papers.interests:
@@ -487,10 +511,10 @@ def study_snapshot(
         lines.append(f"Also shared, read-only: {shared}")
     lines += days.describe(days.check_in(config, today))
     if not looking_back:
-        lines += _look_back_line(config, today, list(built.chats.values()))
+        lines += _look_back_line(config, today, chats)
     if not reviewing:
         lines += review.describe(config, built, when)
-    lines += _mock_lines(list(built.chats.values()), chat_id)
+    lines += _mock_lines(chats, chat_id)
     lines += skills.describe(built, when)
     return "\n".join(lines)
 
@@ -536,8 +560,15 @@ def _topics(meta: dict[str, Any], verdict: str, label: str) -> str:
     return f" {label}: {'; '.join(topics)}." if topics else ""
 
 
-def _lane_line(lane: dict[str, Any], file: str) -> str:
-    return _lane_status(lane, file) + (" This is the lessons lane." if lane["lessons"] else "")
+def _lane_line(lane: dict[str, Any], file: str, chats: list[Chat]) -> str:
+    line = _lane_status(lane, file)
+    if upcoming := lane["next"]:
+        studied_in = item_chat(chats, lane["id"], upcoming["key"], upcoming["code"])
+        far = pieces.view(next((chat for chat in chats if chat.id == studied_in), None))
+        if far:
+            line += f" {far['done']} of its {far['total']} pieces are done"
+            line += f", next: {far['next']}." if far["next"] else "."
+    return line + (" This is the lessons lane." if lane["lessons"] else "")
 
 
 def _lane_status(lane: dict[str, Any], file: str) -> str:

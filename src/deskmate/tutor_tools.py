@@ -13,7 +13,7 @@ from typing import Any, Protocol
 
 from claude_agent_sdk import McpSdkServerConfig, SdkMcpTool, create_sdk_mcp_server, tool
 
-from . import days, handles, papers, profiles, review, skills
+from . import days, handles, papers, pieces, profiles, review, skills
 from .chats import Chat
 from .config import PLATFORMS, Config, ConfigError
 from .files import StudyFileError
@@ -49,20 +49,19 @@ class Host(Protocol):
     ) -> tuple[dict[str, Any], str]: ...
 
 
-def tool_names(kind: str) -> list[str]:
-    return [PREFIX + name for name in _names(kind)]
+def tool_names(chat: Chat) -> list[str]:
+    return [PREFIX + name for name in _names(chat)]
 
 
-def specs(host: Callable[[], Host], kind: str) -> list[SdkMcpTool[Any]]:
-    """The tools for one kind of chat. ``host`` gives the reply that is running when a tool is
-    called."""
+def specs(host: Callable[[], Host], chat: Chat) -> list[SdkMcpTool[Any]]:
+    """The tools for a chat. ``host`` gives the reply that is running when a tool is called."""
     tools = {spec.name: spec for spec in _tools(host)}
-    return [tools[name] for name in _names(kind)]
+    return [tools[name] for name in _names(chat)]
 
 
-def server(host: Callable[[], Host], kind: str) -> McpSdkServerConfig:
-    """The tools for one chat, as Claude Code takes them."""
-    return create_sdk_mcp_server(SERVER, tools=specs(host, kind))
+def server(host: Callable[[], Host], chat: Chat) -> McpSdkServerConfig:
+    """The tools for a chat, as Claude Code takes them."""
+    return create_sdk_mcp_server(SERVER, tools=specs(host, chat))
 
 
 _STUDY = (
@@ -76,14 +75,15 @@ _STUDY = (
     "save_coding_profiles",
 )
 _INTERVIEW = ("plan_interview", "note_topic", "finish_mock")
+_ITEM = ("split_item", "finish_piece")  # only in the chat of a plan item, which has the pieces
 
 
-def _names(kind: str) -> tuple[str, ...]:
-    if kind == "mock":
+def _names(chat: Chat) -> tuple[str, ...]:
+    if chat.kind == "mock":
         return _INTERVIEW
-    if kind == "review":  # finish_topic notes each answer, and noting it twice would count twice
+    if chat.kind == "review":  # finish_topic notes each answer, and twice would count twice
         return ("finish_topic", *(name for name in _STUDY if name != "note_skill"))
-    return _STUDY
+    return (*_STUDY, *_ITEM) if chat.meta.get("item") else _STUDY
 
 
 _REGION = {
@@ -425,6 +425,71 @@ def _tools(host: Callable[[], Host]) -> list[SdkMcpTool[Any]]:
         return _reply("Done. Today shows it at once.")
 
     @tool(
+        "split_item",
+        "Split the plan item this chat is for into pieces of 10 to 15 minutes, in the order to "
+        "do them, so the learner can get on with it whenever they have a little time. Finished "
+        "pieces stay, so to change the rest, send only the pieces still to do.",
+        {
+            "type": "object",
+            "properties": {
+                "pieces": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "description": "What the piece covers, in about six words and without "
+                        "a colon, such as Why the mask goes before the softmax. Write math as "
+                        "$...$.",
+                    },
+                    "minItems": 1,
+                    "maxItems": pieces.MAX,
+                }
+            },
+            "required": ["pieces"],
+        },
+    )
+    async def split_item(args: dict[str, Any]) -> dict[str, Any]:
+        current = host()
+        names = [piece["text"] for piece in pieces.split(current.chat, map(_text, args["pieces"]))]
+        current.show({"kind": "pieces", "pieces": names})
+        return _reply(
+            f"Split. {pieces.describe(current.chat)} The learner sees the list, so don't repeat "
+            "it. Go on with the next piece."
+        )
+
+    @tool(
+        "finish_piece",
+        "Tick a piece of this chat's plan item, as soon as the learner has shown that they have "
+        "it. Today shows how far the item is.",
+        {
+            "type": "object",
+            "properties": {
+                "piece": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "The piece's number.",
+                }
+            },
+            "required": ["piece"],
+        },
+    )
+    async def finish_piece(args: dict[str, Any]) -> dict[str, Any]:
+        current = host()
+        number = int(args["piece"])
+        piece = pieces.finish(current.chat, number, current.today())
+        total = len(pieces.of(current.chat))
+        done = f"Finished piece {number} of {total}: {piece['text']}"
+        current.show({"kind": "step", "text": done})
+        said = f"Ticked. {pieces.describe(current.chat)} "
+        if pieces.view(current.chat)["next"]:
+            said += "Don't start it in this reply: ask whether they want to go on now."
+        else:
+            said += (
+                "So the whole item is done: propose ticking it in its plan file, or if that is "
+                "read-only, say that they can tick it."
+            )
+        return _reply(said)
+
+    @tool(
         "save_coding_profiles",
         "Save the learner's usernames on LeetCode, Codeforces or AtCoder, when they give you one "
         "and want it saved. Progress then shows their stats, and plan items that link to a "
@@ -527,6 +592,8 @@ def _tools(host: Callable[[], Host]) -> list[SdkMcpTool[Any]]:
         set_day_plan,
         tick_task,
         save_coding_profiles,
+        split_item,
+        finish_piece,
     )
     interview = (plan_interview, note_topic, finish_mock)
     return [_safe(spec) for spec in (*specs, *interview)]
@@ -548,6 +615,7 @@ def _safe(spec: SdkMcpTool[Any]) -> SdkMcpTool[Any]:
             review.ReviewError,
             papers.PaperError,
             days.PlanError,
+            pieces.PieceError,
             handles.HandleError,
             skills.SkillError,
         ) as exc:
@@ -563,14 +631,20 @@ _PLAN_ITEM = {
         "kind": {
             "type": "string",
             "enum": list(days.KINDS),
-            "description": "lane: an item from one of the lanes in the study snapshot, when "
-            "today's work finishes it, since it ticks itself only once done. reviews: today's "
-            "review. task: anything else, such as part of a lane item, a video or a paper section.",
+            "description": "lane: an item from one of the lanes in the study snapshot, to finish "
+            "today or, with piece, to do one piece of. reviews: today's review. task: anything "
+            "else, such as a video or a paper section.",
         },
         "lane": {"type": "string", "description": "For lane: the lane, such as DSA."},
         "item": {
             "type": "string",
             "description": "For lane: the item's code, such as C1-D7, or its title.",
+        },
+        "piece": {
+            "type": "boolean",
+            "description": "For lane: true when there is time today for one piece of the item, of "
+            "10 to 15 minutes, rather than all of it. It ticks itself once a piece is finished "
+            "today; without it, once the whole item is done.",
         },
         "text": {
             "type": "string",
