@@ -17,3 +17,6 @@ src/deskmate/static/
 /trial/
 
 .DS_Store
+
+# Chats and marks from the prompt tests
+evals/results/

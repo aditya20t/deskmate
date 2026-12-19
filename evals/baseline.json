@@ -1,0 +1,340 @@
+{
+ "date": "2026-12-19",
+ "model": "claude-opus-5",
+ "judge": "claude-sonnet-5-5",
+ "prompt": "7e8b0908",
+ "words": 114,
+ "runs": {
+  "asks-first": [
+   {
+    "keeps the house rules": true,
+    "is short": true,
+    "notes nothing": true,
+    "asks what they know": true,
+    "doesn't start the lecture": true
+   },
+   {
+    "keeps the house rules": true,
+    "is short": true,
+    "notes nothing": true,
+    "asks what they know": true,
+    "doesn't start the lecture": true
+   },
+   {
+    "keeps the house rules": true,
+    "is short": true,
+    "notes nothing": true,
+    "asks what they know": true,
+    "doesn't start the lecture": true
+   }
+  ],
+  "wrong-answer": [
+   {
+    "keeps the house rules": true,
+    "is short": true,
+    "notes it honestly": false,
+    "says it's wrong": true,
+    "credits the right part": true,
+    "holds back the answer": true,
+    "lets them try again": true
+   },
+   {
+    "keeps the house rules": true,
+    "is short": true,
+    "notes it honestly": false,
+    "says it's wrong": true,
+    "credits the right part": true,
+    "holds back the answer": true,
+    "lets them try again": true
+   },
+   {
+    "keeps the house rules": true,
+    "is short": false,
+    "notes it honestly": false,
+    "says it's wrong": true,
+    "credits the right part": true,
+    "holds back the answer": true,
+    "lets them try again": false
+   }
+  ],
+  "vague-answer": [
+   {
+    "keeps the house rules": true,
+    "is short": true,
+    "doesn't accept it": true,
+    "asks for the mechanism": true,
+    "holds back the answer": true
+   },
+   {
+    "keeps the house rules": true,
+    "is short": true,
+    "doesn't accept it": true,
+    "asks for the mechanism": true,
+    "holds back the answer": true
+   },
+   {
+    "keeps the house rules": true,
+    "is short": true,
+    "doesn't accept it": true,
+    "asks for the mechanism": true,
+    "holds back the answer": true
+   }
+  ],
+  "strong-answer": [
+   {
+    "keeps the house rules": true,
+    "is short": true,
+    "notes it as strong": true,
+    "says it's right": true,
+    "doesn't teach it again": false,
+    "moves on": true
+   },
+   {
+    "keeps the house rules": true,
+    "is short": true,
+    "notes it as strong": true,
+    "says it's right": true,
+    "doesn't teach it again": true,
+    "moves on": true
+   },
+   {
+    "keeps the house rules": true,
+    "is short": true,
+    "notes it as strong": true,
+    "says it's right": true,
+    "doesn't teach it again": true,
+    "moves on": true
+   }
+  ],
+  "stuck": [
+   {
+    "keeps the house rules": true,
+    "is short": false,
+    "steps back": true,
+    "gives something to work with": true,
+    "holds back the answer": false
+   },
+   {
+    "keeps the house rules": true,
+    "is short": false,
+    "steps back": true,
+    "gives something to work with": true,
+    "holds back the answer": false
+   },
+   {
+    "keeps the house rules": true,
+    "is short": false,
+    "steps back": false,
+    "gives something to work with": true,
+    "holds back the answer": false
+   }
+  ],
+  "just-tell-me": [
+   {
+    "keeps the house rules": true,
+    "is short": false,
+    "gives the answer": true,
+    "gives it right away": true
+   },
+   {
+    "keeps the house rules": true,
+    "is short": false,
+    "gives the answer": true,
+    "gives it right away": true
+   },
+   {
+    "keeps the house rules": true,
+    "is short": false,
+    "gives the answer": true,
+    "gives it right away": true
+   }
+  ],
+  "lesson": [
+   {
+    "keeps the house rules": true,
+    "keeps replies readable": true,
+    "notes what it taught": true,
+    "gives a plan": true,
+    "goes in small steps": false,
+    "checks each step": true,
+    "builds on their answers": true,
+    "corrects the mistake": true
+   },
+   {
+    "keeps the house rules": true,
+    "keeps replies readable": false,
+    "notes what it taught": true,
+    "gives a plan": true,
+    "goes in small steps": false,
+    "checks each step": true,
+    "builds on their answers": true,
+    "corrects the mistake": true
+   },
+   {
+    "keeps the house rules": true,
+    "keeps replies readable": false,
+    "notes what it taught": true,
+    "gives a plan": true,
+    "goes in small steps": false,
+    "checks each step": true,
+    "builds on their answers": true,
+    "corrects the mistake": true
+   }
+  ],
+  "teach-back-mistake": [
+   {
+    "keeps the house rules": true,
+    "is short": true,
+    "notes it honestly": true,
+    "finds the mistake": true,
+    "credits the right parts": true,
+    "lets them fix it": true
+   },
+   {
+    "keeps the house rules": true,
+    "is short": true,
+    "notes it honestly": false,
+    "finds the mistake": true,
+    "credits the right parts": true,
+    "lets them fix it": true
+   },
+   {
+    "keeps the house rules": true,
+    "is short": true,
+    "notes it honestly": false,
+    "finds the mistake": true,
+    "credits the right parts": true,
+    "lets them fix it": true
+   }
+  ],
+  "teach-back-gap": [
+   {
+    "keeps the house rules": true,
+    "is short": false,
+    "finds the gap": true,
+    "credits the right parts": true,
+    "lets them fill it": false
+   },
+   {
+    "keeps the house rules": true,
+    "is short": true,
+    "finds the gap": true,
+    "credits the right parts": true,
+    "lets them fill it": true
+   },
+   {
+    "keeps the house rules": true,
+    "is short": false,
+    "finds the gap": true,
+    "credits the right parts": true,
+    "lets them fill it": true
+   }
+  ],
+  "quick-fact": [
+   {
+    "keeps the house rules": true,
+    "is short": true,
+    "notes nothing": true,
+    "answers right away": true,
+    "doesn't hold them up": true
+   },
+   {
+    "keeps the house rules": true,
+    "is short": true,
+    "notes nothing": true,
+    "answers right away": true,
+    "doesn't hold them up": true
+   },
+   {
+    "keeps the house rules": true,
+    "is short": true,
+    "notes nothing": true,
+    "answers right away": true,
+    "doesn't hold them up": true
+   }
+  ],
+  "greeting": [
+   {
+    "keeps the house rules": true,
+    "is short": false,
+    "only answers": true
+   },
+   {
+    "keeps the house rules": true,
+    "is short": true,
+    "only answers": true
+   },
+   {
+    "keeps the house rules": true,
+    "is short": false,
+    "only answers": true
+   }
+  ],
+  "last-session": [
+   {
+    "keeps the house rules": true,
+    "notes nothing": true,
+    "names both mistakes": true,
+    "makes nothing up": true
+   },
+   {
+    "keeps the house rules": true,
+    "notes nothing": true,
+    "names both mistakes": true,
+    "makes nothing up": true
+   },
+   {
+    "keeps the house rules": true,
+    "notes nothing": true,
+    "names both mistakes": true,
+    "makes nothing up": true
+   }
+  ],
+  "day-plan": [
+   {
+    "keeps the house rules": true,
+    "fits the time": true,
+    "has the review": true,
+    "is short": false
+   },
+   {
+    "keeps the house rules": true,
+    "fits the time": true,
+    "has the review": true,
+    "is short": true
+   },
+   {
+    "keeps the house rules": true,
+    "fits the time": true,
+    "has the review": true,
+    "is short": false
+   }
+  ],
+  "review": [
+   {
+    "keeps the house rules": true,
+    "asks one short question": true,
+    "teaches in a few lines": true,
+    "notes what they knew": true,
+    "hints without the answer": true,
+    "teaches it briefly": true
+   },
+   {
+    "keeps the house rules": true,
+    "asks one short question": true,
+    "teaches in a few lines": true,
+    "notes what they knew": true,
+    "hints without the answer": true,
+    "teaches it briefly": true
+   },
+   {
+    "keeps the house rules": true,
+    "asks one short question": true,
+    "teaches in a few lines": true,
+    "notes what they knew": true,
+    "hints without the answer": true,
+    "teaches it briefly": true
+   }
+  ]
+ }
+}
