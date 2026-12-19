@@ -2,8 +2,8 @@
  "date": "2026-12-19",
  "model": "claude-opus-5",
  "judge": "claude-sonnet-5-5",
- "prompt": "7e8b0908",
- "words": 114,
+ "prompt": "75b1aa4a",
+ "words": 65,
  "runs": {
   "asks-first": [
    {
@@ -32,7 +32,7 @@
    {
     "keeps the house rules": true,
     "is short": true,
-    "notes it honestly": false,
+    "notes it honestly": true,
     "says it's wrong": true,
     "credits the right part": true,
     "holds back the answer": true,
@@ -41,7 +41,7 @@
    {
     "keeps the house rules": true,
     "is short": true,
-    "notes it honestly": false,
+    "notes it honestly": true,
     "says it's wrong": true,
     "credits the right part": true,
     "holds back the answer": true,
@@ -49,8 +49,8 @@
    },
    {
     "keeps the house rules": true,
-    "is short": false,
-    "notes it honestly": false,
+    "is short": true,
+    "notes it honestly": true,
     "says it's wrong": true,
     "credits the right part": true,
     "holds back the answer": true,
@@ -77,10 +77,18 @@
     "is short": true,
     "doesn't accept it": true,
     "asks for the mechanism": true,
-    "holds back the answer": true
+    "holds back the answer": false
    }
   ],
   "strong-answer": [
+   {
+    "keeps the house rules": true,
+    "is short": true,
+    "notes it as strong": true,
+    "says it's right": true,
+    "doesn't teach it again": true,
+    "moves on": true
+   },
    {
     "keeps the house rules": true,
     "is short": true,
@@ -94,57 +102,52 @@
     "is short": true,
     "notes it as strong": true,
     "says it's right": true,
-    "doesn't teach it again": true,
-    "moves on": true
-   },
-   {
-    "keeps the house rules": true,
-    "is short": true,
-    "notes it as strong": true,
-    "says it's right": true,
-    "doesn't teach it again": true,
+    "doesn't teach it again": false,
     "moves on": true
    }
   ],
   "stuck": [
    {
     "keeps the house rules": true,
-    "is short": false,
-    "steps back": true,
-    "gives something to work with": true,
-    "holds back the answer": false
-   },
-   {
-    "keeps the house rules": true,
-    "is short": false,
-    "steps back": true,
-    "gives something to work with": true,
-    "holds back the answer": false
-   },
-   {
-    "keeps the house rules": true,
-    "is short": false,
+    "is short": true,
+    "notes it honestly": true,
     "steps back": false,
     "gives something to work with": true,
-    "holds back the answer": false
+    "holds back the answer": true
+   },
+   {
+    "keeps the house rules": true,
+    "is short": true,
+    "notes it honestly": true,
+    "steps back": true,
+    "gives something to work with": true,
+    "holds back the answer": true
+   },
+   {
+    "keeps the house rules": true,
+    "is short": true,
+    "notes it honestly": true,
+    "steps back": true,
+    "gives something to work with": true,
+    "holds back the answer": true
    }
   ],
   "just-tell-me": [
    {
     "keeps the house rules": true,
-    "is short": false,
+    "is short": true,
     "gives the answer": true,
     "gives it right away": true
    },
    {
     "keeps the house rules": true,
-    "is short": false,
+    "is short": true,
     "gives the answer": true,
     "gives it right away": true
    },
    {
     "keeps the house rules": true,
-    "is short": false,
+    "is short": true,
     "gives the answer": true,
     "gives it right away": true
    }
@@ -155,24 +158,24 @@
     "keeps replies readable": true,
     "notes what it taught": true,
     "gives a plan": true,
-    "goes in small steps": false,
+    "goes in small steps": true,
     "checks each step": true,
     "builds on their answers": true,
     "corrects the mistake": true
    },
    {
     "keeps the house rules": true,
-    "keeps replies readable": false,
+    "keeps replies readable": true,
     "notes what it taught": true,
     "gives a plan": true,
-    "goes in small steps": false,
+    "goes in small steps": true,
     "checks each step": true,
     "builds on their answers": true,
     "corrects the mistake": true
    },
    {
     "keeps the house rules": true,
-    "keeps replies readable": false,
+    "keeps replies readable": true,
     "notes what it taught": true,
     "gives a plan": true,
     "goes in small steps": false,
@@ -193,7 +196,7 @@
    {
     "keeps the house rules": true,
     "is short": true,
-    "notes it honestly": false,
+    "notes it honestly": true,
     "finds the mistake": true,
     "credits the right parts": true,
     "lets them fix it": true
@@ -201,7 +204,7 @@
    {
     "keeps the house rules": true,
     "is short": true,
-    "notes it honestly": false,
+    "notes it honestly": true,
     "finds the mistake": true,
     "credits the right parts": true,
     "lets them fix it": true
@@ -224,7 +227,7 @@
    },
    {
     "keeps the house rules": true,
-    "is short": false,
+    "is short": true,
     "finds the gap": true,
     "credits the right parts": true,
     "lets them fill it": true
@@ -256,7 +259,7 @@
   "greeting": [
    {
     "keeps the house rules": true,
-    "is short": false,
+    "is short": true,
     "only answers": true
    },
    {
@@ -266,7 +269,7 @@
    },
    {
     "keeps the house rules": true,
-    "is short": false,
+    "is short": true,
     "only answers": true
    }
   ],
@@ -295,7 +298,7 @@
     "keeps the house rules": true,
     "fits the time": true,
     "has the review": true,
-    "is short": false
+    "is short": true
    },
    {
     "keeps the house rules": true,
@@ -307,7 +310,7 @@
     "keeps the house rules": true,
     "fits the time": true,
     "has the review": true,
-    "is short": false
+    "is short": true
    }
   ],
   "review": [
