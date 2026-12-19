@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, errorText, type ChatSummary, type MockType } from "./api";
+import { Preview } from "./Composer";
 import { InterviewRoom } from "./Interview";
 import { chatTime } from "./dates";
 import { useLive } from "./live";
+import { Inline } from "./Markdown";
 import { MOCK_TYPES, mockName } from "./mockTypes";
 import { Link, navigate } from "./router";
 
@@ -87,7 +89,9 @@ function MockRow({ mock }: { mock: ChatSummary }) {
       <Link to={`/interviews/${mock.id}`}>
         <span className="mock-title">
           <span className="lane-name">{mockName(mock.meta.type)}</span>
-          <span>{mock.title}</span>
+          <span>
+            <Inline text={mock.title} links={false} />
+          </span>
         </span>
         <span className="mock-meta">
           {state === "done" ? (
@@ -164,6 +168,7 @@ function NewMock() {
               setFocus(event.target.value);
             }}
           />
+          <Preview text={focus} />
         </label>
         <fieldset className="lengths">
           <legend>Length</legend>

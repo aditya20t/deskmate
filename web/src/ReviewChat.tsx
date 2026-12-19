@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { api, type ReviewData, type ReviewTopic } from "./api";
 import { count, onDay } from "./dates";
+import { Inline } from "./Markdown";
+import { plainText } from "./markup";
 import { OUTCOMES } from "./Parts";
 import { Link } from "./router";
 import { useOpenChat } from "./useOpenChat";
@@ -18,8 +20,12 @@ export function ReviewProgress({ topics }: { topics: ReviewTopic[] }) {
             <span>
               Topic {now + 1} of {topics.length}
             </span>
-            <strong>{current.name}</strong>
-            <span className="review-where">{current.where}</span>
+            <strong>
+              <Inline text={current.name} />
+            </strong>
+            <span className="review-where">
+              <Inline text={current.where} />
+            </span>
           </>
         ) : (
           <>
@@ -34,10 +40,10 @@ export function ReviewProgress({ topics }: { topics: ReviewTopic[] }) {
             key={topic.key}
             data-verdict={topic.verdict}
             data-current={index === now || undefined}
-            title={topic.verdict ? `${topic.name}: ${OUTCOMES[topic.verdict]}` : topic.name}
+            title={plainText(topic.name) + (topic.verdict ? `: ${OUTCOMES[topic.verdict]}` : "")}
           >
             <span className="visually-hidden">
-              {topic.name}: {topic.verdict ? OUTCOMES[topic.verdict] : "to do"}
+              <Inline text={topic.name} />: {topic.verdict ? OUTCOMES[topic.verdict] : "to do"}
             </span>
           </li>
         ))}
@@ -108,7 +114,9 @@ export function TopicResults({ topics }: { topics: ReviewTopic[] }) {
     <ul className="review-results">
       {topics.map((topic) => (
         <li key={topic.key} data-verdict={topic.verdict}>
-          <span className="topic-name">{topic.name}</span>
+          <span className="topic-name">
+            <Inline text={topic.name} />
+          </span>
           {topic.verdict && <span className="topic-verdict">{OUTCOMES[topic.verdict]}</span>}
           <span className="review-back">{topic.back ? `back ${onDay(topic.back)}` : ""}</span>
         </li>

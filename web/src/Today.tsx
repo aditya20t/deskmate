@@ -17,7 +17,8 @@ import {
 import { chatTime, count, longDay, onDay, shortDay, weekdayName } from "./dates";
 import { useLive } from "./live";
 import { mockName } from "./mockTypes";
-import { Check, Inline, plainText } from "./Markdown";
+import { Check, Inline } from "./Markdown";
+import { plainText } from "./markup";
 import { Problem } from "./Problem";
 import { Link, navigate } from "./router";
 import { useOpenChat } from "./useOpenChat";
@@ -113,7 +114,9 @@ export function Today() {
                 <Link to={`/interviews/${mock.id}`}>
                   <span className="mock-title">
                     <span className="lane-name">{mockName(mock.type)}</span>
-                    <span>{mock.title}</span>
+                    <span>
+                      <Inline text={mock.title} links={false} />
+                    </span>
                   </span>
                   <span className="mock-meta">
                     {mock.state === "running"
@@ -239,7 +242,7 @@ function DayPanel({
                     type="checkbox"
                     checked={item.done}
                     disabled={busy}
-                    aria-label={item.text}
+                    aria-label={plainText(item.text)}
                     onChange={(event) => void tick(plan, index, event.target.checked)}
                   />
                 ) : (
@@ -257,7 +260,7 @@ function DayPanel({
                   </span>
                 )}
                 <span className="day-text">
-                  {item.text}
+                  <Inline text={item.text} />
                   {item.carried && (
                     <>
                       {" "}
@@ -292,7 +295,11 @@ function DayPanel({
               </li>
             ))}
           </ul>
-          {plan.note && <p className="note day-note">{plan.note}</p>}
+          {plan.note && (
+            <p className="note day-note">
+              <Inline text={plan.note} />
+            </p>
+          )}
           <div className="day-actions">
             <button type="button" className="quiet" disabled={busy} onClick={() => void talk()}>
               Change plan
@@ -435,7 +442,7 @@ function UnwrappedPanel({
         {sessions.map((session) => (
           <li key={session.id}>
             <Link to={`/buddy/${session.id}`} className="unwrapped-title">
-              {session.title}
+              <Inline text={session.title} links={false} />
             </Link>
             <time dateTime={session.updated}>{chatTime(session.updated)}</time>
             <div className="unwrapped-actions">
@@ -553,7 +560,7 @@ function ReviewPanel({
 function reviewNote({ topics, left, minutes, nextDue }: ReviewData): React.ReactNode {
   if (left > 0) {
     const names = topics.filter((topic) => !topic.verdict).map((topic) => topic.name);
-    return `About ${minutes} minutes. ${names.join(" · ")}`;
+    return <Inline text={`About ${minutes} minutes. ${names.join("\u00a0· ")}`} />;
   }
   if (nextDue) return `The next topic comes back ${onDay(nextDue)}.`;
   return "What you finish or study with Buddy comes up here for a quick question.";
@@ -651,7 +658,11 @@ function LaneRow({
       </div>
       <div className="lane-side">
         {group && <Meter done={group.done} total={group.total} label={group.name} />}
-        {lane.note && <p className="note">{lane.note}</p>}
+        {lane.note && (
+          <p className="note">
+            <Inline text={lane.note} />
+          </p>
+        )}
         {lane.solvedNote && (
           <p className="note solved-note">
             <Check />
@@ -700,7 +711,9 @@ function LaneRow({
     <details className="lane-fold">
       <summary>
         {name}
-        <span className="lane-fold-title">{next ? plainText(next.title) : emptyHeading(lane)}</span>
+        <span className="lane-fold-title">
+          {next ? <Inline text={next.title} links={false} /> : emptyHeading(lane)}
+        </span>
         {group && (
           <span className="lane-fold-count">
             {group.done} of {group.total}
@@ -751,8 +764,12 @@ function ResourceList({ label, resources }: { label: string; resources: Resource
       <dt>{label}</dt>
       {resources.map((resource) => (
         <dd key={resource.url}>
-          <Inline text={`[${resource.title}](${resource.url})`} />
-          <span>{resourceNote(resource)}</span>
+          <a href={resource.url} target="_blank" rel="noreferrer">
+            <Inline text={resource.title} links={false} />
+          </a>
+          <span>
+            <Inline text={resourceNote(resource)} />
+          </span>
         </dd>
       ))}
     </div>
@@ -770,12 +787,14 @@ function Meter({ done, total, label }: { done: number; total: number; label: str
         <strong>
           {done} of {total}
         </strong>
-        <span>{label}</span>
+        <span>
+          <Inline text={label} />
+        </span>
       </p>
       <div
         className="meter"
         role="progressbar"
-        aria-label={label}
+        aria-label={plainText(label)}
         aria-valuemin={0}
         aria-valuemax={total}
         aria-valuenow={done}

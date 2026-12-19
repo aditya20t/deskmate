@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, errorText, type Chat, type ChatMessage, type Delivery } from "./api";
 import { Composer, delivery } from "./Composer";
 import { useLive } from "./live";
+import { Inline, Typed } from "./Markdown";
+import { plainText } from "./markup";
 import { Reply, type PartActions } from "./Parts";
 import { ReviewEnd, ReviewHelp, ReviewProgress } from "./ReviewChat";
 import { navigate } from "./router";
@@ -38,7 +40,7 @@ export function Conversation({ id, home }: ConversationProps) {
   const lastQuestion = lastTutorText(chat.messages).slice(-300);
 
   return (
-    <section className="conversation" aria-label={chat.title}>
+    <section className="conversation" aria-label={plainText(chat.title)}>
       <Head chat={chat} remove={remove} />
       {chat.meta.review && <ReviewProgress topics={chat.meta.review.topics} />}
       <Messages messages={chat.messages} actions={actions} />
@@ -78,7 +80,9 @@ function Head({ chat, remove }: HeadProps) {
     <div className="conversation-head">
       <div>
         {chat.kind === "imported" && <p className="head-kind">From Claude Code</p>}
-        <h1>{chat.title}</h1>
+        <h1>
+          <Inline text={chat.title} />
+        </h1>
       </div>
       <div className="head-actions">
         {chat.kind === "paper" && chat.meta.paper && (
@@ -109,7 +113,7 @@ export function Messages({ messages, actions }: { messages: ChatMessage[]; actio
         >
           {message.role === "learner" ? (
             <>
-              <p>{message.text}</p>
+              <Typed text={message.text} />
               {message.voice && (
                 <small className="delivery">Spoken: {delivery(message.voice)}</small>
               )}

@@ -1,18 +1,15 @@
-import { lazy, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api, errorText, type ReviewData, type ReviewTopic } from "./api";
+import { Conversation } from "./Conversation";
 import { count, onDay } from "./dates";
 import { useLive } from "./live";
+import { Inline } from "./Markdown";
 import { Problem } from "./Problem";
 import { OUTCOMES } from "./Parts";
 import { TopicResults } from "./ReviewChat";
 import { Link } from "./router";
 import { StatePill } from "./Skills";
 import { useOpenChat } from "./useOpenChat";
-
-// It brings the Markdown and math code with it, so load it only when a review is opened.
-const Conversation = lazy(() =>
-  import("./Conversation").then(({ Conversation: chat }) => ({ default: chat })),
-);
 
 /** Short questions on what the learner has studied, or one review, open. */
 export default function Review({ chatId }: { chatId: string }) {
@@ -132,15 +129,21 @@ function TopicLine({ topic }: { topic: ReviewTopic }) {
   return (
     <>
       <p>
-        <span className="topic-name">{topic.name}</span>
+        <span className="topic-name">
+          <Inline text={topic.name} />
+        </span>
         {topic.verdict ? (
           <span className="topic-verdict">{OUTCOMES[topic.verdict]}</span>
         ) : (
           topic.state && <StatePill state={topic.state} />
         )}
-        <span className="review-where">{topic.where}</span>
+        <span className="review-where">
+          <Inline text={topic.where} />
+        </span>
       </p>
-      <p className="skill-why">{topic.verdict ? topic.note : topic.why}</p>
+      <p className="skill-why">
+        <Inline text={(topic.verdict ? topic.note : topic.why) ?? ""} />
+      </p>
     </>
   );
 }
@@ -180,8 +183,12 @@ function LearnRow({ skill }: { skill: ReviewData["learn"][number] }) {
   return (
     <li>
       <div>
-        <p className="topic-name">{skill.name}</p>
-        <p className="skill-why">{skill.why}</p>
+        <p className="topic-name">
+          <Inline text={skill.name} />
+        </p>
+        <p className="skill-why">
+          <Inline text={skill.why} />
+        </p>
         {error && <p className="inline-problem">{error}</p>}
       </div>
       <button type="button" disabled={opening} onClick={open}>

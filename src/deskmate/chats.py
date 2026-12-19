@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from .files import StudyFileError, read_text, write_text
+from .shorten import shorten
 
 _ID = re.compile(r"[0-9a-f]{32}")
 _TITLE_LENGTH = 60
@@ -88,10 +89,7 @@ class ChatStore:
 
 def title_for(message: str) -> str:
     """A chat title from a message: its first words, on one line."""
-    line = " ".join(message.split())
-    if len(line) <= _TITLE_LENGTH:
-        return line
-    return line[:_TITLE_LENGTH].rsplit(" ", 1)[0].rstrip(" .,:;-") + "..."
+    return shorten(message, _TITLE_LENGTH)
 
 
 def item_chat(chats: Iterable[Chat], lane: str, key: str, code: str) -> str:

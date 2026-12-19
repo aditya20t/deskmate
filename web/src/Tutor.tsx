@@ -4,6 +4,7 @@ import { Composer } from "./Composer";
 import { Conversation } from "./Conversation";
 import { chatTime } from "./dates";
 import { useLive } from "./live";
+import { Inline } from "./Markdown";
 import { Link, navigate } from "./router";
 
 const STARTERS = [
@@ -60,7 +61,9 @@ export default function Tutor({ chatId }: { chatId: string }) {
                 {group.map((chat) => (
                   <li key={chat.id}>
                     <Link to={`${home}/${chat.id}`} current={chat.id === chatId}>
-                      <span>{chat.title}</span>
+                      <span>
+                        <Inline text={chat.title} links={false} />
+                      </span>
                       <time dateTime={chat.updated}>{chatTime(chat.updated)}</time>
                     </Link>
                   </li>

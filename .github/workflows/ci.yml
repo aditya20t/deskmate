@@ -25,6 +25,7 @@ jobs:
         run: |
           npm ci
           npm run lint
+          npm test
           npm run build
 
       - uses: astral-sh/setup-uv@v7

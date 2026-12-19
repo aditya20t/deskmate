@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorSaveFrom, errorText, type FoundPaper, type Paper } from "./api";
 import { shortDay } from "./dates";
 import { useLive } from "./live";
+import { Inline } from "./Markdown";
 import { navigate } from "./router";
 
 /** A link, a PDF (with the link it was saved from, if any), or a paper already saved. */
@@ -364,16 +365,20 @@ function PaperInfo({ title, url, authors, date, note, summary }: PaperInfoProps)
       <p className="paper-title">
         {url ? (
           <a href={url} target="_blank" rel="noreferrer">
-            {title}
+            <Inline text={title} links={false} />
           </a>
         ) : (
-          title
+          <Inline text={title} />
         )}
       </p>
       <p className="paper-byline">
         {[byline, date && `${shortDay(date)} ${date.slice(0, 4)}`, note].filter(Boolean).join(", ")}
       </p>
-      {summary && <p className="paper-summary">{summary}</p>}
+      {summary && (
+        <p className="paper-summary">
+          <Inline text={summary} />
+        </p>
+      )}
     </div>
   );
 }

@@ -34,6 +34,8 @@ from pathlib import Path
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
 
+from .shorten import shorten
+
 MAX_PDF_BYTES = 60 * 1024 * 1024
 _MAX_API_BYTES = 8 * 1024 * 1024
 _TIMEOUT = 60  # seconds a server may stay silent before we give up
@@ -801,7 +803,7 @@ def _read_pdf(data: bytes) -> _PdfInfo:
         authors=[name for name in map(_squash, re.split(r",|;|\band\b", meta_author)) if name],
         abstract=_squash(abstract[1])[:3000] if abstract else "",
         figures=[
-            {"label": label, "page": page, "caption": _shorten(caption.text, 200)}
+            {"label": label, "page": page, "caption": shorten(caption.text, 200)}
             for label, (page, caption) in _caption_index([runs for _, runs in pages]).items()
         ],
     )
@@ -842,7 +844,7 @@ def _largest_text(runs: list[_Run], above: float) -> str:
         return ""
     biggest = max(run.size for run in candidates)
     lines = sorted((r for r in candidates if r.size >= biggest - 0.5), key=lambda r: -r.top)
-    return _shorten(_join_lines([run.text for run in lines]), 300)
+    return shorten(_join_lines([run.text for run in lines]), 300)
 
 
 def _clean_text(text: str) -> str:
@@ -862,12 +864,6 @@ def _join_lines(lines: list[str]) -> str:
             joined += " "
         joined += line
     return _squash(_clean_text(joined))
-
-
-def _shorten(text: str, limit: int) -> str:
-    if len(text) <= limit:
-        return text
-    return text[:limit].rsplit(" ", 1)[0].rstrip(",;:") + "..."
 
 
 def _text_runs(textpage: pdfium.PdfTextPage) -> list[_Run]:
