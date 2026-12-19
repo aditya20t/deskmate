@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import date
 from pathlib import Path
 
 from .config import APP_FOLDER, HOME, settings_path
@@ -52,9 +51,9 @@ def remember(folder: Path) -> None:
 def set_up(folder: Path) -> list[Path]:
     """Add the app's settings to a folder that has none, and return the files created.
 
-    A new or empty folder also gets a sample plan and deck. A folder that already holds notes
-    gets an empty deck, with the sample plans left commented out in the settings, so none of
-    the learner's own files are touched. Existing files are never replaced.
+    A new or empty folder also gets a sample plan. In a folder that already holds notes, the
+    sample plans are left commented out in the settings, so none of the learner's own files are
+    touched. Existing files are never replaced.
     """
     settings = settings_path(folder)
     if settings.exists():
@@ -66,7 +65,7 @@ def set_up(folder: Path) -> list[Path]:
     if not sample:
         config = _comment_out_lanes(config)
     (folder / APP_FOLDER).mkdir(mode=0o700, parents=True, exist_ok=True)
-    files = {settings: config, folder / "cards.md": _starter("cards.md") if sample else _EMPTY_DECK}
+    files = {settings: config}
     if sample:
         files[folder / "plan.md"] = _starter("plan.md")
     created = []
@@ -77,25 +76,8 @@ def set_up(folder: Path) -> list[Path]:
     return created
 
 
-_EMPTY_DECK = """# Review deck
-
-Cards Buddy adds go here, and you can write your own. Each card looks like this:
-
-```markdown
-### C0001 | topic | a few words
-Q: The question.
-A: The answer.
-Due: 2026-01-31
-```
-
-The last line says when the card comes back: on a day; "Due: after A3" once the plan item or unit
-A3 is done, for a card on something you haven't studied yet; or "Due: retired" for never.
-"""
-
-
 def _starter(name: str) -> str:
-    text = (STARTER / name).read_text(encoding="utf-8")
-    return text.replace("{today}", date.today().isoformat())
+    return (STARTER / name).read_text(encoding="utf-8")
 
 
 def _comment_out_lanes(config: str) -> str:

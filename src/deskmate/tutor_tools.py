@@ -1,4 +1,5 @@
-"""The app's own actions, offered to Buddy as tools: review cards, interviews, papers, plans."""
+"""The app's own actions, offered to Buddy as tools: skill notes, reviews, interviews, papers,
+plans."""
 
 from __future__ import annotations
 
@@ -12,8 +13,8 @@ from typing import Any, Protocol
 
 from claude_agent_sdk import McpSdkServerConfig, SdkMcpTool, create_sdk_mcp_server, tool
 
-from . import days, handles, papers, profiles, reviews, skills
-from .chats import Chat, now
+from . import days, handles, papers, profiles, review, skills
+from .chats import Chat
 from .config import PLATFORMS, Config, ConfigError
 from .files import StudyFileError
 from .mock_types import MOCK_TYPES
@@ -43,16 +44,20 @@ class Host(Protocol):
 
     def today(self) -> date: ...
 
+    def finish_topic(
+        self, number: int, verdict: str, **said: str
+    ) -> tuple[dict[str, Any], str]: ...
+
 
 def tool_names(kind: str) -> list[str]:
-    return [PREFIX + name for name in _NAMES[kind == "mock"]]
+    return [PREFIX + name for name in _names(kind)]
 
 
 def specs(host: Callable[[], Host], kind: str) -> list[SdkMcpTool[Any]]:
     """The tools for one kind of chat. ``host`` gives the reply that is running when a tool is
     called."""
     tools = {spec.name: spec for spec in _tools(host)}
-    return [tools[name] for name in _NAMES[kind == "mock"]]
+    return [tools[name] for name in _names(kind)]
 
 
 def server(host: Callable[[], Host], kind: str) -> McpSdkServerConfig:
@@ -60,48 +65,26 @@ def server(host: Callable[[], Host], kind: str) -> McpSdkServerConfig:
     return create_sdk_mcp_server(SERVER, tools=specs(host, kind))
 
 
-_NAMES = {
-    False: [
-        "add_cards",
-        "note_skill",
-        "create_mock",
-        "add_paper",
-        "show_figure",
-        "show_page",
-        "set_day_plan",
-        "tick_task",
-        "save_coding_profiles",
-    ],
-    True: ["plan_interview", "note_topic", "add_cards", "finish_mock"],
-}
+_STUDY = (
+    "note_skill",
+    "create_mock",
+    "add_paper",
+    "show_figure",
+    "show_page",
+    "set_day_plan",
+    "tick_task",
+    "save_coding_profiles",
+)
+_INTERVIEW = ("plan_interview", "note_topic", "finish_mock")
 
-_CARD = {
-    "type": "object",
-    "properties": {
-        "track": {"type": "string", "description": "Short subject name, such as nlp, math or dsa."},
-        "topic": {
-            "type": "string",
-            "description": "The skill it checks, in a few words, such as KV cache: as the skill "
-            "map in the snapshot names it, when it is there.",
-        },
-        "question": {
-            "type": "string",
-            "description": "One clear question with one answer, that takes recall and thought "
-            "(why, how, when, compare). Write math as $...$.",
-        },
-        "answer": {
-            "type": "string",
-            "description": "The answer in one to three sentences. Write math as $...$.",
-        },
-        "after": {
-            "type": "string",
-            "description": "Only for a card on something the learner hasn't studied yet: the plan "
-            "item or unit that teaches it, by its code (such as A3) or title. The card waits "
-            "until that is done.",
-        },
-    },
-    "required": ["track", "topic", "question", "answer"],
-}
+
+def _names(kind: str) -> tuple[str, ...]:
+    if kind == "mock":
+        return _INTERVIEW
+    if kind == "review":  # finish_topic notes each answer, and noting it twice would count twice
+        return ("finish_topic", *(name for name in _STUDY if name != "note_skill"))
+    return _STUDY
+
 
 _REGION = {
     "top": {"type": "number", "minimum": 0, "maximum": 1, "description": "Fraction of the page."},
@@ -113,30 +96,11 @@ _REGION = {
 
 def _tools(host: Callable[[], Host]) -> list[SdkMcpTool[Any]]:
     @tool(
-        "add_cards",
-        "Add review cards to the learner's deck. They show in the chat, where the learner can "
-        "remove any. First review is tomorrow, or once the plan item in after is done.",
-        {
-            "type": "object",
-            "properties": {
-                "cards": {"type": "array", "items": _CARD, "minItems": 1, "maxItems": 5}
-            },
-            "required": ["cards"],
-        },
-    )
-    async def add_cards(args: dict[str, Any]) -> dict[str, Any]:
-        current = host()
-        added = await asyncio.to_thread(reviews.add, current.config, args["cards"], current.today())
-        cards = [card | {"removed": False} for card in added]
-        current.show({"kind": "cards", "at": now(), "cards": cards})
-        ids = ", ".join(card["id"] for card in added)
-        return _reply(f"Added {ids}. The learner sees them in the chat and can remove any.")
-
-    @tool(
         "note_skill",
-        "Note how the learner did on a skill, for their skill map on Progress: each time they "
-        "answer a question that checks one, and when you teach one without checking it. The "
-        "learner sees each note as it is made.",
+        "Note how the learner did on a skill: each time they answer a question that checks one, "
+        "and when you teach one without checking it. It goes on their skill map, and Review asks "
+        "about it again just before they would forget it. The learner sees each note as it is "
+        "made.",
         {
             "type": "object",
             "properties": {
@@ -164,7 +128,7 @@ def _tools(host: Callable[[], Host]) -> list[SdkMcpTool[Any]]:
                 },
                 "track": {
                     "type": "string",
-                    "description": "Short subject name, as on cards, such as nlp, math or dsa.",
+                    "description": "Short subject name, such as nlp, math or dsa.",
                 },
             },
             "required": ["skill", "verdict", "note"],
@@ -495,8 +459,66 @@ def _tools(host: Callable[[], Host]) -> list[SdkMcpTool[Any]]:
         listed = ", ".join(f"{profiles.site_name(name)} {handle}" for name, handle in saved.items())
         return _reply(f"Saved. Coding profiles now: {listed or 'none'}. Progress shows them.")
 
+    @tool(
+        "finish_topic",
+        "Finish the open topic of this review by noting how it went, and get the next one. The "
+        "learner sees the result, and when the topic comes back. Finishing a topic again replaces "
+        "its note, such as when you misjudged an answer.",
+        {
+            "type": "object",
+            "properties": {
+                "topic": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "The topic's number in this review.",
+                },
+                "verdict": {
+                    "type": "string",
+                    "enum": list(review.OUTCOMES),
+                    "description": "What they knew before you taught anything. strong: right on "
+                    "their own; asking for other words or background doesn't change that. shaky: "
+                    "partly right, vague, or it needed a hint. gap: they didn't know, or it was "
+                    "wrong. Or why it wasn't asked: skipped: they want to leave it for another "
+                    "day. unstudied: they say they haven't studied it, so it waits until they "
+                    "have. dropped: there is nothing in it to ask about, such as a diagnostic or "
+                    "a setup step, or they don't want to be asked about it again.",
+                },
+                "skill": {
+                    "type": "string",
+                    "description": "Only when the topic is a plan item or a paper: the skill your "
+                    "question checked, in a few words, such as KV cache. It comes back as that.",
+                },
+                "question": {
+                    "type": "string",
+                    "description": "The question you asked, in one line, so the next review asks "
+                    "a different one.",
+                },
+                "note": {
+                    "type": "string",
+                    "description": "One short, plain sentence to the learner, about 20 words: "
+                    "what they knew or what was missing. They see it again when the topic is "
+                    "next up.",
+                },
+            },
+            "required": ["topic", "verdict"],
+        },
+    )
+    async def finish_topic(args: dict[str, Any]) -> dict[str, Any]:
+        current = host()
+        topic, following = await asyncio.to_thread(
+            current.finish_topic,
+            int(args["topic"]),
+            str(args["verdict"]).strip().lower(),
+            skill=_text(args.get("skill", "")),
+            question=_text(args.get("question", "")),
+            note=_text(args.get("note", "")),
+        )
+        current.show({"kind": "reviewed", **topic})
+        said = f"Noted. {review.progress(current.chat)}"
+        return _reply(f"{said}\n\n{following}" if following else said)
+
     specs = (
-        add_cards,
+        finish_topic,
         note_skill,
         create_mock,
         add_paper,
@@ -523,8 +545,7 @@ def _safe(spec: SdkMcpTool[Any]) -> SdkMcpTool[Any]:
         except (
             StudyFileError,
             ConfigError,
-            reviews.ReviewConflict,
-            reviews.CardError,
+            review.ReviewError,
             papers.PaperError,
             days.PlanError,
             handles.HandleError,
@@ -543,15 +564,14 @@ _PLAN_ITEM = {
             "type": "string",
             "enum": list(days.KINDS),
             "description": "lane: an item from one of the lanes in the study snapshot, when "
-            "today's work finishes it, since it ticks itself only once done. reviews: review "
-            "cards. task: anything else, such as part of a lane item, a video or a paper section.",
+            "today's work finishes it, since it ticks itself only once done. reviews: today's "
+            "review. task: anything else, such as part of a lane item, a video or a paper section.",
         },
         "lane": {"type": "string", "description": "For lane: the lane, such as DSA."},
         "item": {
             "type": "string",
             "description": "For lane: the item's code, such as C1-D7, or its title.",
         },
-        "cards": {"type": "integer", "minimum": 1, "description": "For reviews: how many cards."},
         "text": {
             "type": "string",
             "description": "What to do, in a few words. Required for a task.",

@@ -1,4 +1,4 @@
-"""Wrapping up a study session saves what it taught: review cards, a journal entry and the next
+"""Wrapping up a study session saves what it taught: skill notes, a journal entry and the next
 step. Today points out sessions that were left without one."""
 
 from __future__ import annotations
@@ -9,10 +9,10 @@ from typing import Any
 from .chats import Chat
 
 WRAP_UP = (
-    "Let's wrap up this session. Add review cards for anything we haven't carded yet, save a "
-    "short journal entry if my study folder keeps one, update my next step, and tick any task "
-    "on today's plan that we finished. If you learned something lasting about how I learn or "
-    "what I keep getting wrong, add it to my profile notes."
+    "Let's wrap up this session. Note any skill we covered that isn't noted yet, so it comes up "
+    "in Review, save a short journal entry if my study folder keeps one, update my next step, "
+    "and tick any task on today's plan that we finished. If you learned something lasting about "
+    "how I learn or what I keep getting wrong, add it to my profile notes."
 )
 _EXCHANGES = 2  # the learner's own messages that make a session worth wrapping up
 _IDLE = timedelta(hours=1)  # a chat this quiet was left, rather than still going on
@@ -36,7 +36,7 @@ def wraps(text: str) -> bool:
 
 def needs_wrap(chat: Chat) -> bool:
     """A study chat with the learner's own messages since it was last wrapped up. Planning,
-    look-back and mock chats have their own ending."""
+    look-back, review and mock chats have their own ending."""
     if chat.kind not in ("chat", "paper") or chat.read_only:
         return False
     if chat.meta.get("checkIn") or chat.meta.get("lookBack"):

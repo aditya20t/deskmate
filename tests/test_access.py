@@ -15,13 +15,10 @@ def access(tmp_path) -> Access:
     (study / "notes.md").write_text("one\ntwo\nthree\n")
     other = tmp_path / "other"
     other.mkdir()
-    for name in ("plan.md", "locked.md", "log.md", "secret.md", "cards.md", "me.md"):
+    for name in ("plan.md", "locked.md", "log.md", "secret.md", "me.md"):
         (other / name).write_text("- [ ] item\n")
     (study / ".deskmate" / "config.toml").write_text(
         """
-[deck]
-file = "../other/cards.md"
-
 [tutor]
 also_read = ["../other/log.md"]
 about_me = ["../other/me.md", ".claude/memory/profile.md"]
@@ -57,7 +54,6 @@ read_only = true
         ("Edit", {"file_path": "notes.md"}, "ask"),
         ("Write", {"file_path": "journal/2026-12-10.md"}, "ask"),
         ("Edit", {"file_path": "../other/plan.md"}, "ask"),
-        ("Edit", {"file_path": "../other/cards.md"}, "ask"),
         ("Edit", {"file_path": "../other/locked.md"}, "deny"),
         ("Edit", {"file_path": "../other/log.md"}, "deny"),
         ("Write", {"file_path": ".claude/settings.json"}, "deny"),
@@ -67,9 +63,9 @@ read_only = true
         ("Edit", {"file_path": ".claude/memory/profile.md"}, "ask"),
         ("Write", {"file_path": ".claude/memory/other.md"}, "deny"),
         ("Write", {"file_path": ".deskmate/config.toml"}, "deny"),
-        ("Edit", {"file_path": ".deskmate/reviews.jsonl"}, "deny"),
+        ("Edit", {"file_path": ".deskmate/skills.jsonl"}, "deny"),
         ("Read", {"file_path": ".deskmate/chats/x.json"}, "allow"),
-        ("mcp__study__add_cards", {"cards": []}, "allow"),
+        ("mcp__study__note_skill", {"skill": "x"}, "allow"),
         ("mcp__other__tool", {}, "deny"),
         ("Bash", {"command": "ls"}, "deny"),
         ("WebFetch", {"url": "https://example.com"}, "deny"),

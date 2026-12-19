@@ -54,8 +54,8 @@ def test_explains_a_busy_port_and_bad_settings(run, tmp_path):
     study = tmp_path / "study"
     with pytest.raises(SystemExit, match="port 9999 is busy"):
         run(str(study), "--port", "9999")
-    (study / ".deskmate" / "config.toml").write_text("[deck]\n")
-    with pytest.raises(SystemExit, match=r"\[deck\] needs file"):
+    (study / ".deskmate" / "config.toml").write_text("[review]\ntopics_a_day = 0\n")
+    with pytest.raises(SystemExit, match="topics_a_day must be"):
         run(str(study))
     (tmp_path / "file.md").write_text("x")
     with pytest.raises(SystemExit, match="is a file, not a folder"):

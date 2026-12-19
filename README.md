@@ -1,25 +1,25 @@
 # Deskmate
 
-A study desk that runs on your own computer, on top of your own Markdown plan and flashcards, with Buddy, an AI tutor that runs on your own Claude Code or Codex.
+A study desk that runs on your own computer, on top of your own Markdown plan, with Buddy, an AI tutor that runs on your own Claude Code or Codex.
 
-![Today: the day's plan, reviews due and the next item in each plan](docs/screenshots/today.png)
+![Today: the day's plan, the topics to review and the next item in each plan](docs/screenshots/today.png)
 
-Deskmate opens on what to do today, runs your flashcard reviews, and writes the results back to your files.
-Your plan and cards stay plain Markdown, so you, Claude Code and Codex can all keep editing them.
+Deskmate opens on what to do today, teaches you, and asks about what you studied just before you would forget it.
+Your plan and notes stay plain Markdown, so you, Claude Code and Codex can all keep editing them.
 Deskmate itself has no account, no server to host and no database: everything lives in one folder you choose.
 
-- **Today**: your plan for the day, made with Buddy to fit the time you have, due reviews, and the next item in each plan.
-- **Buddy**: chat to learn, get quizzed or plan. It adds review cards as you go, plans series of lessons, and sets up practice interviews.
-- **Review**: spaced-repetition flashcards, answered by typing or speaking, with an optional check of your answer by Buddy, and fixed on the spot when a card is wrong.
+- **Today**: your plan for the day, made with Buddy to fit the time you have, the topics to review, and the next item in each plan.
+- **Buddy**: chat to learn, get quizzed or plan. It notes how well you know each skill, plans series of lessons, and sets up practice interviews.
+- **Review**: a few minutes a day of short questions from Buddy, only on what you have studied, with a hint, simpler words or more background whenever you are stuck.
 - **AI interviewer**: timed concept, coding, system design and research interviews that follow up on your answers, ending with a score, how each topic went and what to fix.
 - **Papers**: paste an arXiv or OpenReview link, or a PDF, and Buddy walks you through it with the paper's real figures.
-- **Progress**: a map of your skills across your whole plan, with what to practise next, plus an activity calendar, your review deck, interview scores, and your LeetCode, Codeforces and AtCoder profiles.
+- **Progress**: a map of your skills across your whole plan, with what to practise next, plus an activity calendar, how long you will remember what you know, interview scores, and your LeetCode, Codeforces and AtCoder profiles.
 
 | Buddy | Review |
 | --- | --- |
-| ![A chat with Buddy, with math, code and review cards it added](docs/screenshots/tutor.png) | ![A flashcard with the answer checked by Buddy, and when it comes back after each grade](docs/screenshots/review.png) |
+| ![A chat with Buddy, with math and code](docs/screenshots/tutor.png) | ![A review: a topic just finished, the next question, and buttons for a hint or more background](docs/screenshots/review.png) |
 | **Papers** | **Progress** |
-| ![A paper walk-through with one of its figures](docs/screenshots/papers.png) | ![Progress: your streak and reviews, and what to practise next from your skill map](docs/screenshots/progress.png) |
+| ![A paper walk-through with one of its figures](docs/screenshots/papers.png) | ![Progress: your streak and reviews, and what to review next from your skill map](docs/screenshots/progress.png) |
 
 It has a dark theme and works on a phone too.
 
@@ -45,8 +45,8 @@ uv run deskmate ~/study
 ```
 
 Give it the folder you study in.
-A new or empty folder gets a sample plan and deck.
-A folder that already has notes gets only the app's settings and an empty deck, and none of your files are changed.
+A new or empty folder gets a sample plan.
+A folder that already has notes gets only the app's settings, and none of your files are changed.
 The app remembers the folder, so next time `uv run deskmate` is enough.
 
 ## Claude Code or Codex
@@ -54,7 +54,7 @@ The app remembers the folder, so next time `uv run deskmate` is enough.
 The bottom of Today shows which AI apps are installed and signed in.
 With one, Buddy runs on that.
 With both, you choose there, and you can switch at any time.
-A chat carries on in the other app with everything said so far, and the review answer check moves with it.
+A chat carries on in the other app with everything said so far.
 
 Buddy works the same on both: the same teaching, the same study tools, and the same rule that it changes a file only after you approve.
 In your settings, `model` picks the Claude Code model and `codex_model` the Codex one; by default each app uses its own setting.
@@ -63,14 +63,14 @@ In your settings, `model` picks the Claude Code model and `codex_model` the Code
 
 Everything lives in the study folder:
 
-- Your own Markdown files: plans, notes, the review deck, a journal.
+- Your own Markdown files: plans, notes, a journal.
 - `.deskmate/config.toml`: the settings, with paths relative to the study folder.
-- `.deskmate/chats`, `.deskmate/reviews.jsonl`, `.deskmate/skills.jsonl`: chats, review history and how Buddy's checks went, readable only by you.
+- `.deskmate/chats`, `.deskmate/skills.jsonl`: your chats and how each check went, readable only by you.
 - `papers/`: papers you add, each with its PDF and text.
 
 In the settings:
 
-- `[deck]` points to your flashcard file.
+- `[review]` sets how many topics Review asks about in a day, five unless you change it.
 - Each `[[lanes]]` entry points to a Markdown file with `- [ ]` items, such as a course roadmap or a problem list.
   A lane with `read_only = true` is shown but never changed, which suits files another agent maintains.
 - Each `[[phases]]` entry names a stretch of time, such as a two-week cycle, and shows the days left.
@@ -85,34 +85,6 @@ In the settings:
 
 Edits show up when you refresh the page.
 
-Cards look like this:
-
-```markdown
-### C0001 | math | least squares
-Q: When is AᵀA invertible?
-A: Exactly when A has independent columns.
-Due: 2026-01-31
-```
-
-The last line says when the card comes back:
-
-- `Due: 2026-01-31` on that day.
-- `Due: after A3` once plan item or unit A3 is done, for a card on something you haven't studied yet.
-  Name the item by its code, such as `C1-K2`, or a unit by the code its heading starts with, such as `A3` for `### A3. Least squares`, or by its title.
-  A unit is done when all its items are ticked.
-- `Due: retired` never.
-
-In Review you say how you did: missed it, partly, or got it.
-If Buddy checked your answer, the button that matches its verdict is marked.
-Each card then comes back just before you would likely forget it, by the [FSRS](https://github.com/open-spaced-repetition/py-fsrs) memory model, and each button shows when that would be.
-A card you missed last time shows the answer you gave then, under the right one.
-
-Press Edit on a card, or E, to fix its topic, question or answer, split it into two cards, retire it or delete it.
-Its schedule stays as it was.
-
-Decks from older versions of Deskmate, with lines like `Box: 2 | Due: 2026-01-31`, still work.
-The first rating in Deskmate rewrites the line, starting the card as remembered for as long as its box used to wait.
-
 ## Buddy
 
 Buddy is your tutor.
@@ -125,9 +97,7 @@ Read-only lanes, the app's own files and anything outside your study folder are 
 
 While you chat, it can act for you:
 
-- Add review cards for what you just learned, or got wrong: a card from a mistake asks so the same confusion comes up again.
-  They show in the chat, where you can remove any, and their first review is the next day.
-  A card on something you haven't studied yet waits for the plan item that teaches it.
+- Note how you did on each skill it checks, or that you studied one, so Review asks about it at the right time.
 - Set up a practice interview, which then waits on Today until you start it.
 - Plan a series of lessons on a topic and, once you approve, save it to your lessons file.
   Today shows the next lesson, and Buddy ticks each one off as you finish it.
@@ -157,7 +127,7 @@ Chats started from a button are named after what they are for, such as the item,
 Above the message box in every study chat are two buttons:
 
 - **Update today's plan** adds or changes what you agreed in the chat, keeping the rest of the plan.
-- **Wrap up and save** ends the session: review cards, a journal entry, your next step and ticks on today's plan.
+- **Wrap up and save** ends the session: skills not noted yet, a journal entry, your next step and ticks on today's plan.
 
 A study chat left without a wrap-up shows on Today under "Not wrapped up yet", once it has been quiet for an hour, with Wrap up and Skip.
 A session from an earlier day is saved under that day.
@@ -171,6 +141,25 @@ A day counts as studied when you review, chat, write notes, log in your daily lo
 Planning the day, and the opening message the app writes when you press a button, don't count on their own.
 Plans are kept in `.deskmate/days/`, one file a day.
 
+## Review
+
+Review keeps what you learned from fading, in about two minutes a topic.
+It asks only about what you have studied: items you ticked in your plan, skills you covered with Buddy, papers you read together, and what you showed you know in an interview.
+
+Buddy asks one short question on each topic, taken from the lesson, notes or paper you studied, and new each time.
+It's a chat, so ask whatever you like, or press a button: Hint, Say it another way, More background, I don't know, or Haven't studied this.
+When you miss something, Buddy teaches the missing piece in a few lines and checks once more.
+If you think it judged you wrong, say so, and it can change the result.
+
+Each topic then comes back just before you would likely forget it, by the [FSRS](https://github.com/open-spaced-repetition/py-fsrs) memory model: a gap the next day, a shaky answer within a week, and a topic you know well after weeks or months.
+Review asks about five topics a day, the weakest first, and the rest wait, so a break never leaves you with a pile.
+
+Learn these first lists what came up before you had studied it: gaps from an interview, and topics you said you haven't studied.
+Learn with Buddy teaches you one, and from then on it comes up in Review.
+
+Deskmate used to run flashcards from a deck file.
+It no longer reads the deck, and leaves the file as it is.
+
 ## AI interviewer
 
 Pick a kind, an optional focus and 15 to 60 minutes.
@@ -181,8 +170,8 @@ It asks one question at a time and follows up the way a good interviewer does: d
 Say you don't know, and it asks an easier version to find what you do know, then moves on.
 Ask for a hint, and you get a small one, which counts in the result.
 
-At the end you get a score out of 10, how each topic went, what went well, what to fix, and review cards for the gaps, built on what you actually said.
-The cards show on the report, where you can remove any.
+At the end you get a score out of 10, how each topic went, what went well, and what to fix, built on what you actually said.
+What was weak comes back in Review if you have studied it, and otherwise waits there under Learn these first.
 Go over it with Buddy, which takes your gaps one at a time, and when you plan a day, Buddy knows which topics were weak.
 
 Answer by voice or by typing.
@@ -204,22 +193,21 @@ Both speech models are let go after ten minutes without use, so they don't hold 
 Progress shows your plan as a map: every item of each lane as a tile, in the plan's order, coloured by how well you know it.
 A skill is one idea you can be checked on, such as "KV cache", and three things check it:
 
-- your review cards, whose topic is the skill they check;
-- the AI interviewer's notes on each topic;
-- Buddy, which notes how each of your answers went whenever it checks your understanding in a chat.
+- Review, with a question on each topic that is due;
+- Buddy, which notes how your answers went whenever it checks your understanding in a chat;
+- the AI interviewer's notes on each topic.
 
-Each skill is solid, fading, shaky, a gap, or not tested yet.
+Each skill is solid, fading, shaky, a gap, or not checked yet.
 Fading means you got it right, but long enough ago that you have likely started to forget it, by the [FSRS](https://github.com/open-spaced-repetition/py-fsrs) memory model.
-A tile shows its weakest skill, so a tile marked Done but Not tested is an item you finished and never checked.
+A tile shows its weakest skill, so a tile marked Done but Not checked is an item you finished and never checked.
 Open a tile to see its skills, how many checks each rests on, and the evidence behind it, with links to the chat or interview it came from.
 
 A skill named like a plan item belongs to that item.
-Any other skill belongs to the item it was checked for: in a chat started for the item, on a card added there, or in an interview set up from it.
+Any other skill belongs to the item it was checked for: in a chat started for the item, or in an interview set up from it.
 Skills that belong to no item show under Outside your plan, by subject.
 Groups of your plan you haven't started fold into one line.
 
-Next up picks your three weakest skills, or items you finished but never checked, and Practise them opens a chat where Buddy asks a fresh question on each, never a card's own wording.
-After each answer it notes how it went, teaches what was missing, and checks once more, so the map changes as you practise.
+Next up shows today's review, and starts it.
 This week shows which skills got solid, started fading or turned out weak.
 Buddy sees the map too, so it brings back weak skills and names skills the same way each time.
 
@@ -236,7 +224,7 @@ The Papers page also searches arXiv, lists today's trending papers, and shows ne
 - The server only listens on your own computer, and other websites can't use it.
 - The app checks whether Claude Code and Codex are installed and signed in.
   You sign in inside those apps, and Deskmate never sees your password or tokens.
-- Chats with Buddy and answer checks use your Claude or ChatGPT plan's usage limits, like any other Claude Code or Codex session.
+- Chats, reviews and interviews use your Claude or ChatGPT plan's usage limits, like any other Claude Code or Codex session.
 - Buddy gets no terminal on either app.
   On Codex it runs with a read-only sandbox, and without your own MCP servers, plugins or apps; it reads and changes files only through Deskmate, which asks you first.
 - Speech never leaves your computer, in either direction.

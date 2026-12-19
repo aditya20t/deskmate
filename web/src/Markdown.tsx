@@ -60,32 +60,3 @@ export function Check() {
     </svg>
   );
 }
-
-const FENCE = /^[ \t]*(```|~~~)[^\n]*\n([\s\S]*?)^[ \t]*\1[ \t]*$/gm;
-
-/** Paragraphs and fenced code, which is all a flashcard needs. */
-export function Block({ text }: { text: string }) {
-  const parts: ReactNode[] = [];
-  let end = 0;
-  const addText = (chunk: string, at: number) => {
-    const trimmed = chunk.trim();
-    if (trimmed) {
-      parts.push(
-        <p key={at}>
-          <Inline text={trimmed} />
-        </p>,
-      );
-    }
-  };
-  for (const match of text.matchAll(FENCE)) {
-    addText(text.slice(end, match.index), end);
-    parts.push(
-      <pre key={`code-${match.index}`}>
-        <code>{match[2]}</code>
-      </pre>,
-    );
-    end = match.index + match[0].length;
-  }
-  addText(text.slice(end), end);
-  return <div className="prose">{parts}</div>;
-}

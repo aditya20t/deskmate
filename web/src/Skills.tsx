@@ -14,7 +14,8 @@ import {
 } from "./api";
 import { count, shortDay } from "./dates";
 import { useLive } from "./live";
-import { Link, navigate } from "./router";
+import { Link } from "./router";
+import { useOpenChat } from "./useOpenChat";
 
 /** Each state, from known well to not started, as the legend shows them. */
 const STATES: { state: UnitState; name: string }[] = [
@@ -22,7 +23,7 @@ const STATES: { state: UnitState; name: string }[] = [
   { state: "fading", name: "Fading" },
   { state: "shaky", name: "Shaky" },
   { state: "gap", name: "Gap" },
-  { state: "new", name: "Not tested" },
+  { state: "new", name: "Not checked" },
   { state: "none", name: "Not started" },
 ];
 const STATE_NAMES = Object.fromEntries(STATES.map(({ state, name }) => [state, name])) as Record<
@@ -31,33 +32,8 @@ const STATE_NAMES = Object.fromEntries(STATES.map(({ state, name }) => [state, n
 >;
 const RANK: Record<SkillState, number> = { gap: 0, shaky: 1, new: 2, fading: 3, solid: 4 };
 
-/** A plan unit and the lane it is in. */
-interface Placed {
-  unit: SkillUnit;
-  area: SkillArea;
-}
-
-/** What a piece of evidence said, in the words of where it came from. */
 function verdictName(evidence: SkillEvidence): string {
-  if (evidence.source === "card") return evidence.verdict === "strong" ? "Right" : "Missed";
   return { strong: "Strong", shaky: "Shaky", gap: "Gap", studied: "Studied" }[evidence.verdict];
-}
-
-/** Open a chat with Buddy, or say why it couldn't be opened. */
-function useOpenChat(start: () => Promise<{ chat: string }>) {
-  const [opening, setOpening] = useState(false);
-  const [error, setError] = useState("");
-  const open = async () => {
-    setOpening(true);
-    setError("");
-    try {
-      navigate(`/buddy/${(await start()).chat}`);
-    } catch (problem) {
-      setError(errorText(problem));
-      setOpening(false);
-    }
-  };
-  return { opening, error, open: () => void open() };
 }
 
 /** The skill map: the plan unit by unit, and how well each skill in it is known. */
@@ -94,22 +70,13 @@ export function Skills() {
 
 function SkillMapView({ map }: { map: SkillMap }) {
   const skills = useMemo(() => new Map(map.skills.map((skill) => [skill.id, skill])), [map.skills]);
-  const units = useMemo(
-    () =>
-      new Map(
-        map.areas.flatMap((area) =>
-          area.groups.flatMap((group) => group.units.map((unit) => [unit.key, { unit, area }])),
-        ),
-      ),
-    [map.areas],
-  );
   const [open, setOpen] = useState<string | null>(null);
   const toggle = (key: string) => {
     setOpen(open === key ? null : key);
   };
   return (
     <>
-      <NextUp map={map} skills={skills} units={units} />
+      <NextUp map={map} skills={skills} />
       {map.areas.length > 0 && (
         <ul className="skill-legend" aria-label="What the colours mean">
           {STATES.map(({ state, name }) => (
@@ -127,60 +94,42 @@ function SkillMapView({ map }: { map: SkillMap }) {
   );
 }
 
-interface NextUpProps {
-  map: SkillMap;
-  skills: Map<string, Skill>;
-  units: Map<string, Placed>;
-}
-
-/** The one thing to do next, and what changed this week. */
-function NextUp({ map, skills, units }: NextUpProps) {
-  const weak = map.next.skills.flatMap((id) => skills.get(id) ?? []);
-  const untested = map.next.units.flatMap((key) => units.get(key) ?? []);
-  const total = weak.length + untested.length;
-  const { opening, error, open } = useOpenChat(() =>
-    api.practise({ skills: map.next.skills, units: map.next.units }),
-  );
-  const title = untested.length
-    ? `Practise ${total === 1 ? "this one" : `these ${total}`}, about ${map.next.minutes} minutes`
-    : `Practise your ${count(total, "weakest spot")}, about ${map.next.minutes} minutes`;
+/** Today's review, and what changed this week. */
+function NextUp({ map, skills }: { map: SkillMap; skills: Map<string, Skill> }) {
+  const { review } = map;
+  const { opening, error, open } = useOpenChat(() => api.startReview(), "/review");
+  const waiting = review.topics.filter((topic) => !topic.verdict);
   return (
     <div className="panel next-up">
       <div className="next-main">
         <h3>Next up</h3>
-        {total === 0 ? (
+        {waiting.length === 0 ? (
           <p className="next-title">
-            {map.skills.some((skill) => skill.checks > 0)
-              ? "Nothing weak right now. Everything you've been checked on holds up."
-              : "Nothing checked yet. Review your cards or study with Buddy, and how you do shows up here."}
+            {review.done.length > 0
+              ? "Today's review is done."
+              : map.skills.some((skill) => skill.checks > 0)
+                ? "Nothing to review today. What you've studied holds up."
+                : "Nothing checked yet. Study with Buddy, and how you do shows up here."}
           </p>
         ) : (
           <>
-            <p className="next-title">{title}</p>
+            <p className="next-title">
+              Review {count(waiting.length, "topic")}, about {review.minutes} minutes
+            </p>
             <ul className="next-skills">
-              {weak.map((skill) => (
-                <li key={skill.id}>
-                  <span className="skill-name">{skill.name}</span>
-                  <StatePill state={skill.state} />
-                  <p className="skill-why">{skill.why}</p>
-                </li>
-              ))}
-              {untested.map(({ unit, area }) => (
-                <li key={unit.key}>
-                  <span className="skill-name">{unit.title}</span>
-                  <StatePill state="new" />
-                  <p className="skill-why">
-                    {unit.code ? `${unit.code} in ${area.name}` : area.name}, done but never
-                    checked.
-                  </p>
+              {waiting.map((topic) => (
+                <li key={topic.key}>
+                  <span className="skill-name">{topic.name}</span>
+                  {topic.state && <StatePill state={topic.state} />}
+                  <p className="skill-why">{topic.why}</p>
                 </li>
               ))}
             </ul>
             <div className="next-action">
               <button type="button" className="primary" disabled={opening} onClick={open}>
-                {opening ? "Opening" : "Practise them"}
+                {opening ? "Opening" : review.chat ? "Continue review" : "Start review"}
               </button>
-              <p className="note">Buddy asks fresh questions on each, and notes how they go.</p>
+              <p className="note">One short question on each, from what you studied.</p>
             </div>
             {error && <p className="inline-problem">{error}</p>}
           </>
@@ -428,7 +377,7 @@ function UnitDetail({ id, unit, skills, heading: Heading, close }: UnitDetailPro
           {unit.state === "none"
             ? "Not started yet. Study it with Buddy, and how you do shows up here."
             : unit.done
-              ? "Done, but never checked. Buddy can check it with a few fresh questions."
+              ? "Done, but never checked. Buddy can check it with one short question."
               : "Studied with Buddy, but not checked yet."}
         </p>
       ) : (
@@ -445,26 +394,38 @@ function UnitDetail({ id, unit, skills, heading: Heading, close }: UnitDetailPro
   );
 }
 
-/** The next step for a unit: practise its skills that aren't solid, check them all when they
- * are, check a unit done or studied but never checked, or study one not started. */
-function UnitAction({ unit, skills }: { unit: SkillUnit; skills: Skill[] }) {
-  const weak = skills.filter((skill) => skill.state !== "solid").map((skill) => skill.id);
+/** The next step for a unit: review what isn't solid, or check it all when it is; learn what the
+ * learner hasn't studied; check a unit done or studied but never checked. */
+function unitAction(unit: SkillUnit, skills: Skill[]): Action {
   const { lane, item } = unit;
-  const { opening, error, open } = useOpenChat(() => {
-    if (skills.length > 0)
-      return api.practise({ skills: weak.length ? weak : skills.map((skill) => skill.id) });
-    if (unit.state === "none" && lane !== null && item !== null) return api.studyItem(lane, item);
-    return api.practise({ units: [unit.key] });
-  });
-  if (skills.length === 0 && lane === null) return null;
-  const label =
-    skills.length > 0
-      ? weak.length
-        ? "Practise these"
-        : "Check them"
-      : unit.state === "none"
-        ? "Study it with Buddy"
-        : "Check it";
+  const studied = skills.filter((skill) => skill.place === "review");
+  const weak = studied.filter((skill) => skill.state !== "solid");
+  if (studied.length > 0) {
+    const topics = (weak.length ? weak : studied).map((skill) => `skill:${skill.id}`);
+    const label = weak.length ? (weak.length === 1 ? "Review it" : "Review these") : "Check again";
+    return { label, home: "/review", start: () => api.startReview(topics) };
+  }
+  if (lane !== null && item !== null && (skills.length > 0 || unit.state === "none"))
+    return {
+      label: "Study it with Buddy",
+      home: "/buddy",
+      start: () => api.studyItem(lane, item),
+    };
+  const [skill] = skills;
+  if (skill)
+    return { label: "Learn with Buddy", home: "/buddy", start: () => api.learnSkill(skill.id) };
+  return { label: "Check it", home: "/review", start: () => api.startReview([`item:${unit.key}`]) };
+}
+
+interface Action {
+  label: string;
+  home: "/buddy" | "/review";
+  start: () => Promise<{ chat: string }>;
+}
+
+function UnitAction({ unit, skills }: { unit: SkillUnit; skills: Skill[] }) {
+  const { label, home, start } = unitAction(unit, skills);
+  const { opening, error, open } = useOpenChat(start, home);
   return (
     <div className="unit-action">
       <button type="button" disabled={opening} onClick={open}>
@@ -475,7 +436,7 @@ function UnitAction({ unit, skills }: { unit: SkillUnit; skills: Skill[] }) {
   );
 }
 
-function StatePill({ state }: { state: UnitState }) {
+export function StatePill({ state }: { state: UnitState }) {
   return (
     <span className="state" data-state={state}>
       {STATE_NAMES[state]}

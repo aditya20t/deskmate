@@ -8,17 +8,19 @@ import {
   type Lane,
   type LookBack,
   type PlanItem,
+  type ReviewData,
   type Resource,
   type TodayData,
   type TutorApp,
   type TutorApps,
 } from "./api";
-import { chatTime, count, longDay, shortDay, weekdayName } from "./dates";
+import { chatTime, count, longDay, onDay, shortDay, weekdayName } from "./dates";
 import { useLive } from "./live";
 import { mockName } from "./mockTypes";
 import { Check, Inline, plainText } from "./Markdown";
 import { Problem } from "./Problem";
 import { Link, navigate } from "./router";
+import { useOpenChat } from "./useOpenChat";
 
 export function Today() {
   const [data, setData] = useState<TodayData | null>(null);
@@ -84,6 +86,7 @@ export function Today() {
       {error && <Problem message={error} retry={load} />}
       <DayPanel
         check={data.checkIn}
+        reviewing={data.review.chat !== ""}
         onTick={(plan) => setData({ ...data, checkIn: { ...data.checkIn, plan } })}
       />
       {data.unwrapped.length > 0 && (
@@ -96,8 +99,7 @@ export function Today() {
       )}
       {data.lookBack && <LookBackPanel due={data.lookBack} />}
       <ReviewPanel
-        reviews={data.reviews}
-        newCards={data.newCards}
+        review={data.review}
         planned={
           data.checkIn.plan?.items.some((item) => item.kind === "reviews" && !item.done) ?? false
         }
@@ -149,9 +151,20 @@ export function Today() {
 }
 
 /** The day's plan, or the nudge to make one, with the last seven days at a glance. */
-function DayPanel({ check, onTick }: { check: CheckIn; onTick: (plan: DayPlan) => void }) {
+function DayPanel({
+  check,
+  reviewing,
+  onTick,
+}: {
+  check: CheckIn;
+  /** Today's review is under way. */
+  reviewing: boolean;
+  onTick: (plan: DayPlan) => void;
+}) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [problem, setError] = useState("");
+  const review = useOpenChat(() => api.startReview(), "/review");
+  const error = problem || review.error;
   const { plan } = check;
 
   const talk = async () => {
@@ -236,7 +249,7 @@ function DayPanel({ check, onTick }: { check: CheckIn; onTick: (plan: DayPlan) =
                     aria-label={item.done ? "Done" : "To do"}
                     title={
                       item.kind === "reviews"
-                        ? "Ticks itself once you've reviewed this many cards today"
+                        ? "Ticks itself once today's review is done"
                         : "Ticks itself once it's ticked in your plan or solved"
                     }
                   >
@@ -256,9 +269,14 @@ function DayPanel({ check, onTick }: { check: CheckIn; onTick: (plan: DayPlan) =
                 {index === next && (
                   <div className="day-start">
                     {item.kind === "reviews" ? (
-                      <Link to="/review" className="button primary">
-                        Start review
-                      </Link>
+                      <button
+                        type="button"
+                        className="primary"
+                        disabled={review.opening}
+                        onClick={review.open}
+                      >
+                        {reviewing ? "Continue review" : "Start review"}
+                      </button>
                     ) : (
                       <button
                         type="button"
@@ -378,7 +396,7 @@ function daysLeft(days: number): string {
   return days === 0 ? "last day" : `${count(days, "day")} left`;
 }
 
-/** Sessions left without a wrap-up, so their cards and notes still get saved. */
+/** Sessions left without a wrap-up, so what they taught still gets saved. */
 function UnwrappedPanel({
   sessions,
   onSkip,
@@ -411,7 +429,7 @@ function UnwrappedPanel({
     <section className="panel unwrapped" aria-labelledby="unwrapped-heading">
       <div className="panel-summary">
         <h2 id="unwrapped-heading">Not wrapped up yet</h2>
-        <p>Wrapping up saves review cards, a journal entry and your next step.</p>
+        <p>Wrapping up saves what you learned for Review, a journal entry and your next step.</p>
       </div>
       <ul>
         {sessions.map((session) => (
@@ -495,57 +513,50 @@ function cycleEnd({ name, daysLeft, end }: LookBack): string {
   return `${name} ${daysLeft > 0 ? "ends" : "ended on"} ${weekdayName(end)}`;
 }
 
-/** Reviews, for any time. The day's plan holds the page's one main action. */
+/** Today's review, for any time. The day's plan holds the page's one main action. */
 function ReviewPanel({
-  reviews,
-  newCards,
+  review,
   planned,
 }: {
-  reviews: TodayData["reviews"];
-  newCards: number;
-  /** Today's plan has reviews still to do, and starts them from there. */
+  review: ReviewData;
+  /** Today's plan has the review still to do, and starts it from there. */
   planned: boolean;
 }) {
+  const { opening, error, open } = useOpenChat(() => api.startReview(), "/review");
+  const { left, chat, done } = review;
   return (
     <section className="panel action-panel" aria-labelledby="review-heading">
       <div className="panel-summary">
         <h2 id="review-heading">
-          {reviews.due > 0 ? `${count(reviews.due, "card")} to review` : "Reviews are done"}
+          {left > 0
+            ? `${count(left, "topic")} ${chat ? "left to review" : "to review"}`
+            : done.length > 0
+              ? "Review is done"
+              : "Nothing to review"}
         </h2>
-        <p>
-          {reviewNote(reviews)}
-          {newCards > 0 &&
-            ` ${count(newCards, "new card")} from today ${newCards === 1 ? "comes" : "come"} up tomorrow.`}
-        </p>
+        <p>{reviewNote(review)}</p>
       </div>
-      {reviews.due > 0 && !planned && (
-        <Link to="/review" className="button">
-          Start review
-        </Link>
+      {left > 0 && !planned && (
+        <button type="button" disabled={opening} onClick={open}>
+          {opening ? "Opening" : chat ? "Continue review" : "Start review"}
+        </button>
       )}
-      {reviews.problems.length > 0 && (
-        <ul className="problems">
-          {reviews.problems.map((problem) => (
-            <li key={problem}>{problem}</li>
-          ))}
-        </ul>
+      {error && (
+        <p className="inline-problem" role="alert">
+          {error}
+        </p>
       )}
     </section>
   );
 }
 
-function reviewNote({ due, oldestDays, nextDue, total, waiting }: TodayData["reviews"]): string {
-  if (due > 0) {
-    if (oldestDays === 0) return "All due today.";
-    return `The oldest has been waiting ${count(oldestDays, "day")}.`;
+function reviewNote({ topics, left, minutes, nextDue }: ReviewData): React.ReactNode {
+  if (left > 0) {
+    const names = topics.filter((topic) => !topic.verdict).map((topic) => topic.name);
+    return `About ${minutes} minutes. ${names.join(" · ")}`;
   }
-  if (nextDue) return `The next card is due on ${shortDay(nextDue)}.`;
-  if (waiting > 0) {
-    return waiting === 1
-      ? "1 card waits until you study what it covers."
-      : `${String(waiting)} cards wait until you study what they cover.`;
-  }
-  return total > 0 ? "Every card is retired." : "Your deck has no cards yet.";
+  if (nextDue) return `The next topic comes back ${onDay(nextDue)}.`;
+  return "What you finish or study with Buddy comes up here for a quick question.";
 }
 
 /**

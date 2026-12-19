@@ -1,14 +1,15 @@
 import { useState } from "react";
 import {
   figureUrl,
-  type AddedCard,
   type MockPart,
+  type Outcome,
   type ReplyPart,
+  type ReviewTopic,
   type Scorecard,
   type TopicResult,
   type TutorReply,
 } from "./api";
-import { longDay } from "./dates";
+import { longDay, onDay } from "./dates";
 import { Inline } from "./Markdown";
 import { mockName } from "./mockTypes";
 import { Rich } from "./Rich";
@@ -16,7 +17,6 @@ import { Link } from "./router";
 
 export interface PartActions {
   answer: (change: string, allow: boolean) => Promise<void>;
-  removeCard: (card: string) => Promise<void>;
 }
 
 export function Reply({ reply, actions }: { reply: TutorReply; actions: PartActions }) {
@@ -131,8 +131,8 @@ function Part({ part, actions }: { part: ReplyPart; actions: PartActions }) {
       return <p className="step">{part.text}</p>;
     case "change":
       return <Change part={part} answer={actions.answer} />;
-    case "cards":
-      return <Cards cards={part.cards} remove={actions.removeCard} />;
+    case "reviewed":
+      return <Reviewed topic={part} />;
     case "mock":
       return <MockCard part={part} />;
     case "paper":
@@ -195,7 +195,7 @@ export function ScorecardView({ card, results }: { card: Scorecard; results?: To
           <ul>
             {results.map((result) => (
               <li key={result.topic} data-verdict={result.verdict}>
-                <span className="topic-verdict">{VERDICTS[result.verdict]}</span>
+                <span className="topic-verdict">{OUTCOMES[result.verdict]}</span>
                 <div>
                   <p className="topic-name">{result.topic}</p>
                   <Rich text={result.note} />
@@ -219,11 +219,30 @@ export function ScorecardView({ card, results }: { card: Scorecard; results?: To
   );
 }
 
-const VERDICTS: Record<TopicResult["verdict"], string> = {
+/** How a topic went, in a word or two. */
+export const OUTCOMES: Record<Outcome, string> = {
   strong: "Strong",
   shaky: "Shaky",
   gap: "Gap",
+  skipped: "Another day",
+  unstudied: "To learn first",
+  dropped: "Left out",
 };
+
+/** A topic of a review, finished: how it went, and when it comes back. */
+function Reviewed({ topic }: { topic: ReviewTopic }) {
+  if (!topic.verdict) return null;
+  return (
+    <div className="reviewed" data-verdict={topic.verdict}>
+      <p>
+        <span className="topic-verdict">{OUTCOMES[topic.verdict]}</span>
+        <span className="topic-name">{topic.name}</span>
+        {topic.back && <span className="reviewed-back">back {onDay(topic.back)}</span>}
+      </p>
+      {topic.note && <Rich text={topic.note} />}
+    </div>
+  );
+}
 
 /** The plan the tutor saved, as it was saved; Today shows how it is going. */
 function DayPlanCard({ part }: { part: Extract<ReplyPart, { kind: "dayplan" }> }) {
@@ -273,68 +292,6 @@ function ScoreList({ title, items }: { title: string; items: string[] }) {
 function authors(names: string[]): string {
   if (names.length === 0) return "";
   return names.length > 2 ? `${names[0] ?? ""} and others` : names.join(" and ");
-}
-
-interface CardsProps {
-  cards: AddedCard[];
-  remove: PartActions["removeCard"];
-  /** Shown open, as on an interview's report. */
-  open?: boolean;
-}
-
-/** Review cards Buddy or the interviewer added, each with a button to take it back out. */
-export function Cards({ cards, remove, open }: CardsProps) {
-  const kept = cards.filter((card) => !card.removed);
-  return (
-    <details className="added-cards" open={open}>
-      <summary>
-        {kept.length === 0
-          ? cards.length === 1
-            ? "Review card removed"
-            : "Review cards removed"
-          : `Added ${kept.length === 1 ? "a review card" : `${kept.length} review cards`}, ${firstReview(kept)}`}
-      </summary>
-      <ul>
-        {cards.map((card) => (
-          <li key={card.id} data-removed={card.removed || undefined}>
-            <div>
-              <p className="lane-name">
-                {card.track}
-                <span>{card.topic}</span>
-              </p>
-              {card.after && cards.length > 1 && (
-                <p className="added-wait">Waits until you study {card.after}</p>
-              )}
-              <div className="added-question">
-                <Rich text={card.question} />
-              </div>
-              <div className="added-answer">
-                <Rich text={card.answer} />
-              </div>
-            </div>
-            {card.removed ? (
-              <span className="removed">Removed</span>
-            ) : (
-              <button type="button" className="quiet" onClick={() => void remove(card.id)}>
-                Remove
-              </button>
-            )}
-          </li>
-        ))}
-      </ul>
-    </details>
-  );
-}
-
-/** When the cards first come up: tomorrow, or once their plan item is studied. */
-function firstReview(cards: AddedCard[]): string {
-  const after = [...new Set(cards.map((card) => card.after ?? "").filter(Boolean))];
-  if (after.length === 0) return "first review tomorrow";
-  const names =
-    after.length > 1 ? `${after.slice(0, -1).join(", ")} and ${after.at(-1) ?? ""}` : after[0];
-  const waiting = cards.filter((card) => card.after).length;
-  if (waiting === cards.length) return `waiting until you study ${names ?? ""}`;
-  return `first review tomorrow, or once you study ${names ?? ""}`;
 }
 
 type ChangePart = Extract<ReplyPart, { kind: "change" }>;

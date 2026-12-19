@@ -16,6 +16,7 @@ const STARTERS = [
 const GROUPS: { kind: ChatKind; title: string }[] = [
   { kind: "chat", title: "Chats" },
   { kind: "paper", title: "Papers" },
+  { kind: "review", title: "Reviews" },
   { kind: "imported", title: "From Claude Code" },
 ];
 
@@ -48,15 +49,17 @@ export default function Tutor({ chatId }: { chatId: string }) {
           const group = chats.filter((chat) => chat.kind === kind);
           if (group.length === 0) return null;
           const holdsCurrent = group.some((chat) => chat.id === chatId);
+          const open = kind === "chat" || kind === "paper" || holdsCurrent;
+          const home = kind === "review" ? "/review" : "/buddy";
           return (
-            <details key={kind} open={wide && (kind !== "imported" || holdsCurrent)}>
+            <details key={kind} open={wide && open}>
               <summary>
                 {title} <span className="count">{group.length}</span>
               </summary>
               <ul>
                 {group.map((chat) => (
                   <li key={chat.id}>
-                    <Link to={`/buddy/${chat.id}`} current={chat.id === chatId}>
+                    <Link to={`${home}/${chat.id}`} current={chat.id === chatId}>
                       <span>{chat.title}</span>
                       <time dateTime={chat.updated}>{chatTime(chat.updated)}</time>
                     </Link>
@@ -92,8 +95,8 @@ function NewChat() {
       <div className="welcome">
         <h1>What are we working on?</h1>
         <p>
-          Ask anything, or paste a paper link. Buddy knows your plan, adds review cards as you go,
-          and asks before it changes a file.
+          Ask anything, or paste a paper link. Buddy knows your plan, notes what you learn so that
+          Review can bring it back, and asks before it changes a file.
         </p>
         <div className="starters">
           {STARTERS.map(([label, text]) => (

@@ -1,12 +1,12 @@
 import { lazy, Suspense, useEffect, useRef } from "react";
 import { useStaleness } from "./live";
-import { Review } from "./Review";
 import { Link, redirect, usePath } from "./router";
 import { Today } from "./Today";
 import { ThemeToggle } from "./Theme";
 
 // These bring the Markdown, math and chart code with them, so load each only when it's opened.
 const Tutor = lazy(() => import("./Tutor"));
+const Review = lazy(() => import("./Review"));
 const Mocks = lazy(() => import("./Mocks"));
 const Papers = lazy(() => import("./Papers"));
 const Progress = lazy(() => import("./Progress"));
@@ -71,7 +71,7 @@ export function App() {
       <main>
         <Suspense fallback={<p className="loading">Loading</p>}>
           {current === "/" && <Today />}
-          {current === "/review" && <Review />}
+          {current === "/review" && <Review chatId={id} />}
           {current === "/buddy" && <Tutor chatId={id} />}
           {current === "/interviews" && <Mocks mockId={id} />}
           {current === "/papers" && <Papers />}
