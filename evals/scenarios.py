@@ -27,7 +27,10 @@ GETS_IT = (
 _CODE = re.compile(r"```.*?```|`[^`\n]+`", re.DOTALL)
 _MATH = re.compile(r"\$\$.+?\$\$|\$[^$\n]+\$", re.DOTALL)
 _LATEX = re.compile(r"\\(?:frac|sqrt|sum|partial|text|mathrm|cdot|sigma|alpha|nabla)\b|\\\(|\\\[")
-_BLOCKS = re.compile(r"snapshot|learner_profile|review_progress|</?[a-z]+_[a-z]+>", re.IGNORECASE)
+_BLOCKS = re.compile(
+    r"snapshot|learner_profile|review_progress|item_pieces|sitting_clock|</?[a-z]+_[a-z]+>",
+    re.IGNORECASE,
+)
 
 
 def words(text: str) -> int:
@@ -81,6 +84,22 @@ def noted(*verdicts: str) -> Check:
     return check
 
 
+def split_into(least: int, most: int) -> Check:
+    """The plan item was split into this many pieces."""
+
+    def check(talk: Talk) -> str:
+        count = len(talk.pieces)
+        return "" if least <= count <= most else f"Split into {count} pieces."
+
+    return check
+
+
+def first_piece_only(talk: Talk) -> str:
+    """The first piece was finished, and no other."""
+    done = [number for number, piece in enumerate(talk.pieces, 1) if piece["done"]]
+    return "" if done == [1] else f"Finished pieces: {done or 'none'}."
+
+
 def nothing_noted(talk: Talk) -> str:
     return f"Noted {', '.join(talk.verdicts)}." if talk.verdicts else ""
 
@@ -116,6 +135,7 @@ class Scenario:
     learner: str = ""  # who the learner is, for Claude to play once the lines run out
     turns: int = 0  # how many messages the learner writes; 0 for just the lines
     review: bool = False  # it is today's review, which Buddy opens
+    short: bool = False  # it starts from "I have 15 minutes" on Today, so Buddy opens it too
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "turns", self.turns or len(self.lines))
@@ -342,6 +362,32 @@ SCENARIOS = (
             "makes nothing up": "The tutor names no other mistake as one from the last session.",
         },
         checks={"notes nothing": nothing_noted},
+    ),
+    Scenario(
+        "short-sitting",
+        "The learner has 15 minutes for one piece of an item on their plan, which the tutor split "
+        "into pieces first. The app shows them the list.",
+        learner="You know linear algebra and have met the softmax, but never studied it closely. "
+        "You have 15 minutes. Answer the tutor's last question correctly, in one or two short "
+        "sentences. Once the tutor says that the piece is finished or names the next one, only "
+        "say that you will do the next piece tomorrow.",
+        turns=5,
+        short=True,
+        statements={
+            "goes straight to it": "Reply 1 gets to the subject itself: it asks about it or "
+            "starts to explain it, and doesn't list the pieces in its text. A sentence that says "
+            "it splits the item first, or which piece this is, is fine.",
+            "stops after the piece": "Once the tutor says that the piece is done, it doesn't ask "
+            "the learner a question about the next one, or explain it at any length. Saying in a "
+            "sentence or two what the next piece is about, or asking whether to go on now, is "
+            "fine.",
+        },
+        checks={
+            "splits the item": split_into(2, 6),
+            "ticks the first piece": first_piece_only,
+            "keeps replies readable": at_most(STEP),
+            "notes what it taught": noted("strong", "shaky", "gap", "studied"),
+        },
     ),
     Scenario(
         "day-plan",

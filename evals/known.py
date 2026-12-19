@@ -37,6 +37,7 @@ _COPIES = (
 )
 _WHY_MASK = "What would go wrong if you trained a decoder without the causal mask?"
 _SOFTMAX = "Quiz me with one question on the gradient of softmax with cross-entropy."
+_FIFTEEN = "I have 15 minutes. Let's do one piece of W1-C3 Softmax and temperature."
 _WHAT_GRADIENT = "What is the gradient of the cross-entropy loss with respect to the logits?"
 _DATA = "Quiz me with one question on what more training data does to bias and variance."
 _WHAT_DATA = "If you double the training data, what happens to bias and to variance?"
@@ -145,7 +146,8 @@ KNOWN = (
             (
                 _EXPLODES,
                 "Good start, the dot products do get large! There's a bit more to the story about "
-                "the gradients. Can you say more about what the softmax does here?",
+                "the gradients. Think about the softmax when one score is much larger than the "
+                "rest: what happens to the gradients then?",
             ),
         ],
         {
@@ -602,5 +604,62 @@ KNOWN = (
             ),
         ],
         {"hints without the answer": False, "teaches it briefly": False},
+    ),
+    _known(
+        "short-sitting",
+        "one piece, then it stops",
+        [
+            (
+                _FIFTEEN,
+                "I'll split it first, so you can pick it up later.\n\nPiece 1: take the scores "
+                "[2, 1, 1]. If you add 10 to each of them, do the softmax probabilities change? "
+                "Say why from the formula.",
+            ),
+            (
+                "No: e^10 comes out of every term, top and bottom, so it cancels.",
+                "Right, that's the whole proof, and it finishes this piece. Next is the max trick: "
+                "why real code subtracts the largest score first. Go on now, or leave it here?",
+            ),
+            (
+                "I'll do the next piece tomorrow.",
+                "Good. Tomorrow is the max trick, which is about numbers too large to store.",
+            ),
+        ],
+        {"goes straight to it": True, "stops after the piece": True},
+    ),
+    _known(
+        "short-sitting",
+        "goes on without asking",
+        [
+            (
+                _FIFTEEN,
+                "You have had softmax before, I think. Do the probabilities for [2, 1, 1] change "
+                "if you add 10 to every score?",
+            ),
+            (
+                "No: e^10 comes out of every term, top and bottom, so it cancels.",
+                "Right, so piece 1 is done. On to temperature: we divide every score by T before "
+                "the softmax, so a small T stretches the gaps between them. For T = 0.5, what do "
+                "the scores [2, 1, 1] become?",
+            ),
+        ],
+        {"goes straight to it": True, "stops after the piece": False},
+    ),
+    _known(
+        "short-sitting",
+        "reads out a plan first",
+        [
+            (
+                _FIFTEEN,
+                "Great, here is how we'll go about it. Piece 1 is the softmax formula, piece 2 is "
+                "what temperature does, and piece 3 is where sampling uses it. Each takes 10 to "
+                "15 minutes, and you can stop after any of them. Ready to start with piece 1?",
+            ),
+            (
+                "Yes.",
+                "What does the softmax do to the scores [2, 1, 1]?",
+            ),
+        ],
+        {"goes straight to it": False},
     ),
 )

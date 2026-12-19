@@ -25,6 +25,7 @@ from . import (
     handles,
     lookback,
     papers,
+    pieces,
     profiles,
     review,
     skills,
@@ -67,6 +68,12 @@ _Handle = Annotated[str, StringConstraints(max_length=300)]
 
 
 _Name = Annotated[str, StringConstraints(max_length=200)]
+
+
+class Sitting(BaseModel):
+    """How long the learner has now. 0 means it doesn't matter."""
+
+    minutes: Annotated[int, Field(ge=0, le=60)] = 0
 
 
 class ReviewChoice(BaseModel):
@@ -156,13 +163,15 @@ def create_app(folder: Path, today: Callable[[], date] = date.today) -> FastAPI:
         when = skills.moment(day)
         built = skills.build(current, when)
         chats, solved = list(built.chats.values()), built.solved
+        check = days.check_in(current, day)
         return {
             "date": day.isoformat(),
             "folder": current.folder.name,
             "phase": phase and {"name": phase.name, "daysLeft": (phase.end - day).days},
             "review": review.overview(current, built, when),
             "lanes": [_lane(lane, solved, chats) for lane in current.lanes],
-            "checkIn": _check_in(days.check_in(current, day), chats),
+            "checkIn": _check_in(check, chats),
+            "short": days.short_sitting(current, check["plan"], chats, solved),
             "mocks": [
                 {"id": chat.id, "title": chat.title, **_mock(chat.meta)}
                 for chat in chats
@@ -200,14 +209,17 @@ def create_app(folder: Path, today: Callable[[], date] = date.today) -> FastAPI:
         return _lane(lane, solved_problems(current), ChatStore(current.chats).list())
 
     @app.post("/api/lanes/{lane_id}/items/{key}/study")
-    async def study_item(lane_id: str, key: str) -> dict[str, str]:
-        """The chat for a lane's item: the one it was studied in before, or a new one."""
+    async def study_item(lane_id: str, key: str, sitting: Sitting | None = None) -> dict[str, str]:
+        """The chat for a lane's item: the one it was studied in before, or a new one. With only
+        a few minutes, Buddy goes straight to the item's next piece there."""
+        minutes = sitting.minutes if sitting else 0
         lane = _require_lane(config(), lane_id)
         item = _find_item(plan_groups(lane, read_text(lane.file)), key)
         if item is None:
             raise HTTPException(409, "That item changed in your plan. Refresh to see it.")
         try:
-            return {"chat": tutor.study(lane.id, item.key, item.code, label(item))}
+            chat = tutor.study(lane.id, item.key, item.code, label(item), minutes)
+            return {"chat": chat}
         except TutorError as exc:
             raise HTTPException(409, str(exc)) from None
 
@@ -287,13 +299,15 @@ def create_app(folder: Path, today: Callable[[], date] = date.today) -> FastAPI:
             item = days.start_item(current, day, index)
         except days.PlanError as exc:
             raise HTTPException(409, str(exc)) from None
+        minutes = item["minutes"] if item.get("piece") else 0
         chat = _item_chat(item, ChatStore(current.chats).list())
-        if chat:
+        if chat and not minutes:
             return {"chat": chat}
         try:
             if item["kind"] == "lane":
                 label = item.get("label") or item["text"]
-                chat = tutor.study(item["lane"], item["key"], item.get("code", ""), label)
+                key, code = item["key"], item.get("code", "")
+                chat = tutor.study(item["lane"], key, code, label, minutes)
             else:
                 opener = f"Let's work on this from today's plan: {item['text']}."
                 chat = tutor.start(opener, prompted=True, title=item["text"]).id
@@ -455,17 +469,28 @@ def _mock(meta: dict[str, Any]) -> dict[str, Any]:
 
 
 def _lane(lane: LaneConfig, solved: frozenset[str], chats: list[Chat]) -> dict[str, Any]:
-    """The lane's view, with the chat its next item was studied in, if any."""
+    """The lane's view, with the chat its next item was studied in, if any, and how many of the
+    item's pieces are done."""
     view = lane_view(lane, solved)
     upcoming = view["next"]
     if upcoming:
-        upcoming["chat"] = item_chat(chats, lane.id, upcoming["key"], upcoming["code"])
+        chat = item_chat(chats, lane.id, upcoming["key"], upcoming["code"])
+        upcoming |= {"chat": chat, "pieces": _pieces(chat, chats)}
     return view
 
 
+def _pieces(chat_id: str, chats: list[Chat]) -> dict[str, Any] | None:
+    return pieces.view(next((chat for chat in chats if chat.id == chat_id), None))
+
+
 def _plan(plan: dict[str, Any], chats: list[Chat]) -> dict[str, Any]:
-    """The plan, with the chat each item was started in, while that chat is still there."""
-    return plan | {"items": [item | {"chat": _item_chat(item, chats)} for item in plan["items"]]}
+    """The plan, with the chat each item was started in, while that chat is still there, and how
+    many of its pieces are done."""
+    items = []
+    for item in plan["items"]:
+        chat = _item_chat(item, chats)
+        items.append(item | {"chat": chat, "pieces": _pieces(chat, chats)})
+    return plan | {"items": items}
 
 
 def _item_chat(item: dict[str, Any], chats: list[Chat]) -> str:

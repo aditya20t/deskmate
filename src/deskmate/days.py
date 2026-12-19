@@ -1,9 +1,9 @@
 """Study days: which days had study, each day's plan, and the check-in that opens Today.
 
 A day's plan is made with the tutor and kept in ``.deskmate/days/YYYY-MM-DD.json``. An item that
-points at a lane item or at reviews ticks itself as the work gets done; a free task is ticked by
-the learner. A new plan carries over what mattered from the last one instead of adding up
-everything missed, and each carried item remembers the day it was first planned.
+points at a lane item, at one piece of it, or at reviews ticks itself as the work gets done; a free
+task is ticked by the learner. A new plan carries over what mattered from the last one instead of
+adding up everything missed, and each carried item remembers the day it was first planned.
 """
 
 from __future__ import annotations
@@ -11,10 +11,11 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from datetime import date, timedelta
+from itertools import chain
 from typing import Any
 
-from . import profiles, review, skills
-from .chats import now
+from . import pieces, profiles, review, skills
+from .chats import Chat, ChatStore, item_chat, now
 from .config import Config, LaneConfig
 from .files import StudyFileError, read_text, write_text
 from .plan import Item, SectionNotFound, label, plain
@@ -40,10 +41,16 @@ class _Done:
 
     solved: frozenset[str]  # coding problems, by their key
     reviews: frozenset[str]  # days whose review was finished
+    pieces: frozenset[tuple[str, str, str]]  # lane, item and day of each piece finished
 
     @classmethod
     def read(cls, config: Config) -> _Done:
-        return cls(solved_problems(config), frozenset(review.days_done(config)))
+        chats = ChatStore(config.chats).list()
+        return cls(
+            solved_problems(config),
+            frozenset(review.days_done(config, chats)),
+            pieces.finished(chats),
+        )
 
 
 def check_in(config: Config, today: date) -> dict[str, Any]:
@@ -196,6 +203,36 @@ def remember_chat(config: Config, day: date, index: int, item: dict[str, Any], c
         write_text(config.days / f"{day.isoformat()}.json", json.dumps(plan, indent=2) + "\n")
 
 
+def short_sitting(
+    config: Config, plan: dict[str, Any] | None, chats: list[Chat], solved: frozenset[str]
+) -> dict[str, Any] | None:
+    """The item to get on with in a few minutes: the first one left on today's plan, or else the
+    one studied last, or else a lane's next. ``chats`` are newest first. An item with every piece
+    finished only waits for its tick, so it is left out. None when nothing is left."""
+    lanes = {lane.id: _lane_items(lane) for lane in config.lanes}
+    wanted = [item for item in (plan or {}).get("items", []) if item["kind"] == "lane"]
+    wanted = [item for item in wanted if not item["done"]]
+    wanted += [item for chat in chats if isinstance(item := chat.meta.get("item"), dict)]
+    found = (
+        (str(item.get("lane")), _find(lanes.get(item.get("lane"), []), item)) for item in wanted
+    )
+    every = ((lane, item) for lane, items in lanes.items() for item in items)
+    for lane, item in chain(found, every):
+        if item is None or item_done(item, solved):
+            continue
+        studied_in = item_chat(chats, lane, item.key, item.code)
+        far = pieces.view(next((chat for chat in chats if chat.id == studied_in), None))
+        if far is None or far["next"]:
+            return {
+                "lane": lane,
+                "key": item.key,
+                "name": label(item),
+                "piece": far["next"] if far else "",
+                "minutes": pieces.MINUTES,
+            }
+    return None
+
+
 def describe(check: dict[str, Any]) -> list[str]:
     """The check-in in a few lines, for the tutor's study snapshot."""
     today = date.fromisoformat(check["today"])
@@ -288,13 +325,15 @@ def _item(config: Config, day: date, raw: dict[str, Any], finished: _Done) -> di
         )
     if item_done(found, finished.solved):
         raise PlanError(f"{label(found)} is already done in {lane.name}.")
+    piece = raw.get("piece") is True
     return {
         "kind": kind,
-        "text": text or f"{lane.name}: {label(found)}",
+        "text": text or f"{'One piece of ' if piece else ''}{lane.name}: {label(found)}",
         "minutes": minutes,
         "lane": lane.id,
         "key": found.key,
         "code": found.code,
+        "piece": piece,
     }
 
 
@@ -341,7 +380,10 @@ def _with_status(config: Config, plan: dict[str, Any], finished: _Done) -> dict[
             if lane and lane.id not in lanes:
                 lanes[lane.id] = _lane_items(lane)
             found = _find(lanes.get(lane.id, []) if lane else [], item)
-            done = found is not None and item_done(found, finished.solved)
+            done = found is not None and (
+                item_done(found, finished.solved)
+                or (item.get("piece") is True and _piece_done(item, found, plan, finished))
+            )
             if found is not None:
                 # Its key and code as they are now, in case its text changed since.
                 item = {**item, "label": label(found), "key": found.key, "code": found.code}
@@ -357,6 +399,12 @@ def _with_status(config: Config, plan: dict[str, Any], finished: _Done) -> dict[
         "total": len(items),
         "minutes": sum(_number(item.get("minutes"), 0) for item in items),
     }
+
+
+def _piece_done(item: dict[str, Any], found: Item, plan: dict[str, Any], finished: _Done) -> bool:
+    """Whether a piece of a lane item was finished on the day of the plan."""
+    names = [name for name in (found.key, found.code) if name]
+    return any((item["lane"], name, plan.get("date")) in finished.pieces for name in names)
 
 
 def _find(items: list[Item], wanted: dict[str, Any]) -> Item | None:

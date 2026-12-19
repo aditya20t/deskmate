@@ -9,6 +9,7 @@ Your plan and notes stay plain Markdown, so you, Claude Code and Codex can all k
 Deskmate itself has no account, no server to host and no database: everything lives in one folder you choose.
 
 - **Today**: your plan for the day, made with Buddy to fit the time you have, the topics to review, and the next item in each plan.
+  On a busy day, press "I have 15 minutes" for one short piece of it.
 - **Buddy**: chat to learn, get quizzed or plan. It notes how well you know each skill, plans series of lessons, and sets up practice interviews.
 - **Review**: a few minutes a day of short questions from Buddy, only on what you have studied, with a hint, simpler words or more background whenever you are stuck.
 - **AI interviewer**: timed concept, coding, system design and research interviews that follow up on your answers, ending with a score, how each topic went and what to fix.
@@ -123,6 +124,21 @@ Below the plan, Up next shows the next item in each lane.
 Once today has a plan, each lane folds to one line, and opening it shows the item's links, progress and buttons.
 Each item has one chat: Study this on a lane and Start on the plan open the same one, and the button says Continue once it exists.
 Chats started from a button are named after what they are for, such as the item, so the chat list stays easy to scan.
+
+### When you have 15 minutes
+
+Long items never fit a busy day, so Buddy splits each one into pieces of 10 to 15 minutes when you start it.
+It ticks a piece once your answer shows you have it, and Today shows how far each item is, such as "1 of 3 pieces".
+
+**I have 15 minutes** on Today opens the next piece with Buddy.
+It picks the first item left on today's plan, or else the one you studied last, and the line under the button says which.
+Buddy goes straight to the piece, keeps an eye on the time, and stops when the piece is done, so you can leave after any of them.
+When you come back, it starts with one quick question on the last piece.
+
+A day's plan can hold one piece of an item instead of all of it, which ticks once you finish a piece that day.
+The pieces are kept with the item's chat, so deleting that chat deletes them too.
+
+### Wrapping up and looking back
 
 Above the message box in every study chat are two buttons:
 
@@ -245,7 +261,7 @@ After an update, the page asks you to reload, or to restart `deskmate` if the se
 ### Test how Buddy teaches
 
 The tests above don't say whether Buddy teaches well, so there are prompt tests too.
-They have 14 sample chats with the real Buddy on a made-up study folder: a wrong answer, a vague one, a learner who is stuck, a whole lesson, an explanation to check, a review and so on.
+They have 15 sample chats with the real Buddy on a made-up study folder: a wrong answer, a vague one, a learner who is stuck, a whole lesson, a 15-minute piece, an explanation to check, a review and so on.
 Code checks what it can, such as the length of a reply or the note on the skill map, and a judge, also Claude, decides the rest one statement at a time.
 
 ```sh

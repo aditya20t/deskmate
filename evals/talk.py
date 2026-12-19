@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from claude_agent_sdk import delete_session, get_session_messages, project_key_for_directory
 
-from deskmate import days
+from deskmate import days, pieces
 from deskmate.config import load_config
 from deskmate.tutor import Tutor
 
@@ -41,6 +41,7 @@ class Talk:
     replies: list[Reply] = field(default_factory=list)
     verdicts: list[str] = field(default_factory=list)  # of the skills and topics noted, in order
     plan: dict[str, Any] | None = None  # the day plan Buddy saved
+    pieces: list[dict[str, Any]] = field(default_factory=list)  # of the plan item it is for
     model: str = ""
 
     @property
@@ -69,6 +70,11 @@ async def converse(scenario: Scenario, folder: Path, day: date, learner: Learner
     try:
         if scenario.review:
             chat_id = tutor.review([])
+        if scenario.short:
+            item = days.short_sitting(load_config(folder), None, [], frozenset())
+            assert item, "The folder has nothing left to study."
+            chat_id = tutor.study(item["lane"], item["key"], "", item["name"], item["minutes"])
+        if chat_id:
             talk.replies.append(await _answer(tutor, chat_id))
         for turn in range(scenario.turns):
             if turn < len(scenario.lines):
@@ -78,6 +84,7 @@ async def converse(scenario: Scenario, folder: Path, day: date, learner: Learner
             chat_id = (tutor.send(chat_id, text) if chat_id else tutor.start(text)).id
             talk.replies.append(await _answer(tutor, chat_id))
         talk.model = _model(tutor.chat(chat_id).session, folder)
+        talk.pieces = pieces.of(tutor.chat(chat_id))
     finally:
         session = tutor.chat(chat_id).session if chat_id else ""
         await tutor.close()

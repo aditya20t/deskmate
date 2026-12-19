@@ -170,7 +170,7 @@ class CodexConnection:
             limit=_STREAM_LIMIT,
         )
         self._tasks = [asyncio.create_task(self._read()), asyncio.create_task(self._drain())]
-        self._tools = {spec.name: spec for spec in tutor_tools.specs(self.current, chat.kind)}
+        self._tools = {spec.name: spec for spec in tutor_tools.specs(self.current, chat)}
         await self._request(
             "initialize",
             {

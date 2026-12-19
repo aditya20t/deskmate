@@ -25,7 +25,13 @@ from deskmate.chats import Chat, ChatStore
 from deskmate.config import ConfigError, load_config
 from deskmate.server import create_app
 from deskmate.tutor import ChatNotFound, Tutor, TutorError
-from deskmate.tutor_prompt import CHECK_IN_GUIDE, LEARN_GUIDE, LOOK_BACK_GUIDE, study_snapshot
+from deskmate.tutor_prompt import (
+    CHECK_IN_GUIDE,
+    LEARN_GUIDE,
+    LOOK_BACK_GUIDE,
+    study_snapshot,
+    system_prompt,
+)
 from deskmate.views import plan_groups
 
 TODAY = date(2026, 12, 10)
@@ -949,8 +955,8 @@ async def test_a_topic_the_app_cannot_finish_is_explained_to_the_tutor(home):
     ]
     assert chat.messages[-1]["parts"] == []
     for kind in ("chat", "paper", "mock"):
-        assert tutor_tools.PREFIX + "finish_topic" not in tutor_tools.tool_names(kind)
-    assert tutor_tools.PREFIX + "note_skill" not in tutor_tools.tool_names("review")
+        assert tutor_tools.PREFIX + "finish_topic" not in tutor_tools.tool_names(Chat.new("", kind))
+    assert tutor_tools.PREFIX + "note_skill" not in tutor_tools.tool_names(Chat.new("", "review"))
 
 
 def test_a_skill_to_learn_opens_one_chat_that_teaches_it(home, monkeypatch):
@@ -1118,8 +1124,8 @@ async def test_a_plan_the_app_cannot_keep_is_explained_to_the_tutor(home):
 
 
 def test_mock_interviews_cannot_plan_the_day(home):
-    assert tutor_tools.PREFIX + "set_day_plan" in tutor_tools.tool_names("chat")
-    assert tutor_tools.PREFIX + "set_day_plan" not in tutor_tools.tool_names("mock")
+    assert tutor_tools.PREFIX + "set_day_plan" in tutor_tools.tool_names(Chat.new("", "chat"))
+    assert tutor_tools.PREFIX + "set_day_plan" not in tutor_tools.tool_names(Chat.new("", "mock"))
 
 
 async def test_a_check_in_chat_plans_the_day_and_does_not_count_as_study(home):
@@ -1234,7 +1240,7 @@ async def test_the_tutor_ticks_a_task_on_today_s_plan(home):
     await finish(tutor, tutor.send(chat.id, "And the paper").id)
     assert FakeClaude.results[1]["is_error"] is True
     assert 'no task "Read the paper"' in FakeClaude.results[1]["content"][0]["text"]
-    assert tutor_tools.PREFIX + "tick_task" not in tutor_tools.tool_names("mock")
+    assert tutor_tools.PREFIX + "tick_task" not in tutor_tools.tool_names(Chat.new("", "mock"))
 
 
 def test_today_s_items_start_their_chat_once(home):
@@ -1269,6 +1275,101 @@ def test_today_s_items_start_their_chat_once(home):
         assert client.get("/api/today").json()["checkIn"]["plan"]["items"][0]["chat"] == ""
         second = client.post("/api/today/plan/0/start").json()["chat"]
         assert second != first
+
+
+def test_fifteen_minutes_go_to_the_next_piece_of_an_item(home):
+    split = {"pieces": ["Scores", "Softmax", "Heads"]}
+    FakeClaude.scripts = [
+        [("tool", "split_item", split), *stream("What is a score?"), result()],
+        [("tool", "finish_piece", {"piece": 1}), *stream("Right. Next is softmax."), result()],
+        [*stream("What was a score again?"), result()],
+    ]
+    with api(home) as client:
+        today = client.get("/api/today").json()
+        wanted = today["short"]
+        assert (wanted["name"], wanted["piece"]) == ("P1-K1 Attention", "")
+        assert today["lanes"][0]["next"]["pieces"] is None
+        study = f"/api/lanes/{wanted['lane']}/items/{wanted['key']}/study"
+        chat = client.post(study, json={"minutes": 15}).json()["chat"]
+        settle(client, chat)
+        opened = client.get(f"/api/chats/{chat}").json()
+        assert opened["title"] == "P1-K1 Attention"
+        assert opened["messages"][0]["text"] == (
+            "I have 15 minutes. Let's do one piece of P1-K1 Attention."
+        )
+        assert opened["messages"][0]["prompted"] is True
+        assert opened["messages"][1]["parts"][0] == {"kind": "pieces", "pieces": split["pieces"]}
+        assert "<item_pieces>Not split into pieces yet.</item_pieces>" in FakeClaude.prompts[0]
+        assert "<sitting_clock>0 of 15 minutes used</sitting_clock>" in FakeClaude.prompts[0]
+        assert client.get("/api/today").json()["short"]["piece"] == "Scores"
+
+        # Pressed again before answering, it opens the same question instead of asking twice.
+        assert client.post(study, json={"minutes": 15}).json() == {"chat": chat}
+        assert len(client.get(f"/api/chats/{chat}").json()["messages"]) == 2
+
+        client.post(f"/api/chats/{chat}/messages", json={"text": "How well a key fits"})
+        settle(client, chat)
+        said = client.get(f"/api/chats/{chat}").json()["messages"][-1]["parts"][0]
+        assert said == {"kind": "step", "text": "Finished piece 1 of 3: Scores"}
+        assert "Next is piece 2." in FakeClaude.results[1]["content"][0]["text"]
+        today = client.get("/api/today").json()
+        assert today["lanes"][0]["next"]["pieces"] == {"done": 1, "total": 3, "next": "Softmax"}
+        assert today["short"]["piece"] == "Softmax"
+        assert "1 of its 3 pieces are done, next: Softmax." in snapshot_of(home)
+
+        # The next time, the same chat goes on with the next piece.
+        assert client.post(study, json={"minutes": 15}).json() == {"chat": chat}
+        settle(client, chat)
+        assert FakeClaude.prompts[2].endswith("I have 15 minutes. Let's do the next piece.")
+        assert "2. [ ] Softmax; 3. [ ] Heads. Next is piece 2." in FakeClaude.prompts[2]
+
+
+def test_an_item_planned_for_one_piece_starts_as_a_short_sitting(home):
+    FakeClaude.scripts = [[*stream("ok"), result()] for _ in range(2)]
+    items = [{"kind": "lane", "lane": "p", "item": "P1-K1", "minutes": 10, "piece": True}]
+    days.save_plan(load_config(home), TODAY, items)
+    with api(home) as client:
+        chat = client.post("/api/today/plan/0/start").json()["chat"]
+        settle(client, chat)
+        said = client.get(f"/api/chats/{chat}").json()["messages"][0]["text"]
+        assert said == "I have 10 minutes. Let's do one piece of P1-K1 Attention."
+        plan = client.get("/api/today").json()["checkIn"]["plan"]
+        assert (plan["items"][0]["chat"], plan["items"][0]["pieces"]) == (chat, None)
+        assert client.post("/api/today/plan/0/start").json() == {"chat": chat}
+        refused = client.post(
+            f"/api/lanes/p/items/{plan['items'][0]['key']}/study", json={"minutes": 500}
+        )
+        assert refused.status_code == 422
+
+
+async def test_the_last_piece_asks_to_tick_the_item(home):
+    FakeClaude.scripts = [
+        [
+            ("tool", "split_item", {"pieces": ["Scores", "Softmax"]}),
+            ("tool", "finish_piece", {"piece": 1}),
+            ("tool", "finish_piece", {"piece": 2}),
+            ("tool", "finish_piece", {"piece": 3}),
+            result(),
+        ]
+    ]
+    tutor = make_tutor(home)
+    chat = await finish(tutor, tutor.study("p", "k", "P1-K1", "P1-K1 Attention"))
+    assert [piece["done"] for piece in chat.meta["pieces"]] == ["2026-12-10", "2026-12-10"]
+    said = [answer["content"][0]["text"] for answer in FakeClaude.results]
+    assert "propose ticking it in its plan file" not in said[1]
+    assert "propose ticking it in its plan file" in said[2]
+    assert FakeClaude.results[3]["is_error"] is True
+    assert "sitting_clock" not in FakeClaude.prompts[0]
+
+
+def test_only_the_chat_of_a_plan_item_has_pieces(home):
+    config = load_config(home)
+    of_item, plain = Chat.new("P1-K1", meta={"item": {"lane": "p"}}), Chat.new("Hi")
+    for name in ("split_item", "finish_piece"):
+        assert tutor_tools.PREFIX + name in tutor_tools.tool_names(of_item)
+        assert tutor_tools.PREFIX + name not in tutor_tools.tool_names(plain)
+    assert "split_item" in system_prompt(config, of_item)
+    assert "split_item" not in system_prompt(config, plain)
 
 
 def test_a_lane_item_keeps_one_chat_wherever_it_is_started(home):
@@ -1449,7 +1550,9 @@ async def test_buddy_saves_the_coding_profiles_the_learner_gives_it(home, monkey
     assert chat.messages[-1]["parts"] == [
         {"kind": "step", "text": "Updated your coding profiles: LeetCode alice"}
     ]
-    assert tutor_tools.PREFIX + "save_coding_profiles" not in tutor_tools.tool_names("mock")
+    assert tutor_tools.PREFIX + "save_coding_profiles" not in tutor_tools.tool_names(
+        Chat.new("", "mock")
+    )
 
 
 def test_buddy_s_settings_are_read_from_buddy_or_from_the_older_tutor(home):
@@ -1506,4 +1609,4 @@ async def test_buddy_notes_how_the_learner_did_on_their_skill_map(home):
         "shaky",
         ["attention-scaling", "svd"],
     )
-    assert tutor_tools.PREFIX + "note_skill" not in tutor_tools.tool_names("mock")
+    assert tutor_tools.PREFIX + "note_skill" not in tutor_tools.tool_names(Chat.new("", "mock"))

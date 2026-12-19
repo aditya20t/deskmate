@@ -10,6 +10,7 @@ import {
   type PlanItem,
   type ReviewData,
   type Resource,
+  type ShortSitting,
   type TodayData,
   type TutorApp,
   type TutorApps,
@@ -88,6 +89,7 @@ export function Today() {
       <DayPanel
         check={data.checkIn}
         reviewing={data.review.chat !== ""}
+        short={data.short}
         onTick={(plan) => setData({ ...data, checkIn: { ...data.checkIn, plan } })}
       />
       {data.unwrapped.length > 0 && (
@@ -157,17 +159,23 @@ export function Today() {
 function DayPanel({
   check,
   reviewing,
+  short,
   onTick,
 }: {
   check: CheckIn;
   /** Today's review is under way. */
   reviewing: boolean;
+  short: ShortSitting | null;
   onTick: (plan: DayPlan) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [problem, setError] = useState("");
   const review = useOpenChat(() => api.startReview(), "/review");
-  const error = problem || review.error;
+  const sitting = useOpenChat(
+    () => api.studyItem(short?.lane ?? "", short?.key ?? "", short?.minutes),
+    "/buddy",
+  );
+  const error = problem || review.error || sitting.error;
   const { plan } = check;
 
   const talk = async () => {
@@ -219,6 +227,18 @@ function DayPanel({
 
   const finished = plan !== null && plan.done === plan.total;
   const next = plan ? plan.items.findIndex((item) => !item.done) : -1;
+  // The plan's own button already starts a short piece when that is what comes next.
+  const offered = plan?.items[next]?.piece ? null : short;
+  const shortButton = offered && (
+    <button type="button" disabled={busy || sitting.opening} onClick={sitting.open}>
+      {sitting.opening ? "Opening" : `I have ${String(offered.minutes)} minutes`}
+    </button>
+  );
+  const shortNote = offered && (
+    <p className="note day-note">
+      <Inline text={pieceNote(offered)} links={false} />
+    </p>
+  );
   return (
     <section className="panel day-panel" aria-labelledby="day-heading">
       <div className="day-summary">
@@ -261,6 +281,14 @@ function DayPanel({
                 )}
                 <span className="day-text">
                   <Inline text={item.text} />
+                  {item.pieces && !item.done && (
+                    <>
+                      {" "}
+                      <span className="pieces-done">
+                        {item.pieces.done} of {item.pieces.total} pieces
+                      </span>
+                    </>
+                  )}
                   {item.carried && (
                     <>
                       {" "}
@@ -301,6 +329,7 @@ function DayPanel({
             </p>
           )}
           <div className="day-actions">
+            {shortButton}
             <button type="button" className="quiet" disabled={busy} onClick={() => void talk()}>
               Change plan
             </button>
@@ -311,8 +340,10 @@ function DayPanel({
           <button type="button" className="primary" disabled={busy} onClick={() => void talk()}>
             Plan with Buddy
           </button>
+          {shortButton}
         </div>
       )}
+      {shortNote}
       {error && (
         <p className="inline-problem" role="alert">
           {error}
@@ -343,6 +374,11 @@ function standing(check: CheckIn): string {
   }
   parts.push("Tell Buddy how much time you have, and it fits today to that.");
   return parts.join(" ");
+}
+
+/** What a short sitting covers: "15 minutes covers one piece of C1-K2 Masks: Padding masks." */
+function pieceNote({ name, piece, minutes }: ShortSitting): string {
+  return `${String(minutes)} minutes covers one piece of ${name}${piece ? `: ${piece}` : ""}.`;
 }
 
 /** "Start 9 pm, about 75 min, 1 of 3 done." Each part stays on one line. */
@@ -641,6 +677,17 @@ function LaneRow({
             {next.detail && (
               <p className="detail">
                 <Inline text={next.detail} solved={next.solved} />
+              </p>
+            )}
+            {next.pieces && (
+              <p className="detail">
+                {next.pieces.done} of {next.pieces.total} pieces done.
+                {next.pieces.next && (
+                  <>
+                    {" "}
+                    Next: <Inline text={next.pieces.next} />
+                  </>
+                )}
               </p>
             )}
             <Resources lane={lane.id} item={next} />

@@ -132,9 +132,9 @@ async def test_a_chat_runs_on_codex_with_only_the_app_s_tools(home):
     assert start["baseInstructions"].startswith("You are Buddy, the learner's personal tutor")
     names = {tool["name"] for tool in start["dynamicTools"]}
     assert {"Read", "Glob", "Grep", "Edit", "Write"} <= names
-    assert {name.removeprefix(tutor_tools.PREFIX) for name in tutor_tools.tool_names("chat")} <= (
-        names
-    )
+    assert {
+        name.removeprefix(tutor_tools.PREFIX) for name in tutor_tools.tool_names(Chat.new(""))
+    } <= (names)
 
 
 async def test_a_declined_change_leaves_the_file_as_it_was(home):
@@ -249,6 +249,24 @@ async def test_a_chat_carries_on_in_its_codex_thread_or_brings_itself_along(home
     assert sent(home, "thread/resume")[0]["threadId"] == "aaaa-0"
     assert "<earlier_conversation>" not in sent(home, "turn/start")[1]["input"][0]["text"]
     assert chat.messages[-1]["parts"][0]["text"] == "Two."
+
+
+async def test_a_chat_with_new_tools_goes_on_in_a_new_thread(home):
+    """Codex gives a thread its tools only when it starts."""
+    script(home, [[{"say": "One."}], [{"say": "Two."}]])
+    tutor = make_tutor(home)
+    try:
+        chat = await finish(tutor, tutor.start("First").id)
+        await tutor.close()
+        sessions = Path(codex_tutor.home()) / "sessions" / "2026" / "12" / "10"
+        (sessions / "rollout-2026-12-10T10-00-00-aaaa-0.jsonl").write_text("")
+        chat.meta["tools"] = chat.meta["tools"][:-1]  # as from a version before the last tool
+        tutor._store().save(chat)
+        await finish(tutor, tutor.send(chat.id, "Second").id)
+    finally:
+        await tutor.close()
+    assert sent(home, "thread/resume") == []
+    assert "Learner: First" in sent(home, "turn/start")[1]["input"][0]["text"]
 
 
 async def test_a_thread_codex_lost_is_rebuilt_from_the_chat(home):

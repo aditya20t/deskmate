@@ -25,7 +25,7 @@ from itertools import zip_longest
 from typing import Any
 
 from . import skills
-from .chats import Chat, ChatStore, item_chat
+from .chats import Chat, item_chat
 from .config import Config
 from .plan import label, plain
 from .skills import Built
@@ -231,10 +231,10 @@ def checks(config: Config) -> list[dict[str, Any]]:
     return _card_ratings(config) + reviewed
 
 
-def days_done(config: Config) -> set[str]:
+def days_done(config: Config, chats: list[Chat]) -> set[str]:
     """The days whose review was finished, as dates."""
-    chats = [chat for chat in ChatStore(config.chats).list() if chat.kind == "review"]
-    finished_on = {_plan(chat)["day"] for chat in chats if _plan(chat)["due"] and finished(chat)}
+    reviews = [chat for chat in chats if chat.kind == "review"]
+    finished_on = {_plan(chat)["day"] for chat in reviews if _plan(chat)["due"] and finished(chat)}
     return finished_on | {rating["day"] for rating in _card_ratings(config)}
 
 

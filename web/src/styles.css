@@ -512,16 +512,24 @@ main {
   white-space: nowrap;
 }
 
-/* After the item's text, so it wraps with it on a phone. */
+/* After the item's text, so it wraps with it on a phone, and then lines up with it. */
 .carried {
   display: inline-block;
-  margin-left: 0.25rem;
   padding: 0 0.5rem;
   border-radius: 999px;
   background: var(--warn-soft);
   color: var(--warn);
   font-size: 0.8125rem;
   text-decoration: none;
+  white-space: nowrap;
+}
+
+/* How far an item split into pieces is, after its text. */
+.pieces-done {
+  display: inline-block;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 400;
   white-space: nowrap;
 }
 
@@ -1904,6 +1912,21 @@ button.link:hover {
 
 .day-plan-card li + li {
   border-top: 1px solid var(--line);
+}
+
+.pieces-card ol {
+  margin-block: 0.375rem;
+  padding-left: 1.25rem;
+}
+
+.pieces-card li {
+  padding-block: 0.125rem;
+  overflow-wrap: anywhere;
+}
+
+.pieces-card li::marker {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .question .rich {
