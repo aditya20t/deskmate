@@ -97,8 +97,8 @@ _REGION = {
 def _tools(host: Callable[[], Host]) -> list[SdkMcpTool[Any]]:
     @tool(
         "note_skill",
-        "Note how the learner did on a skill: each time they answer a question that checks one, "
-        "and when you teach one without checking it. It goes on their skill map, and Review asks "
+        "Note how the learner did on a skill, as soon as an answer of theirs shows it, and when "
+        "you teach one without checking it. It goes on their skill map, and Review asks "
         "about it again just before they would forget it. The learner sees each note as it is "
         "made.",
         {

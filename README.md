@@ -242,6 +242,25 @@ cd web && npm run lint && npm test && npm run build
 
 After an update, the page asks you to reload, or to restart `deskmate` if the server changed.
 
+### Test how Buddy teaches
+
+The tests above don't say whether Buddy teaches well, so there are prompt tests too.
+They have 14 sample chats with the real Buddy on a made-up study folder: a wrong answer, a vague one, a learner who is stuck, a whole lesson, an explanation to check, a review and so on.
+Code checks what it can, such as the length of a reply or the note on the skill map, and a judge, also Claude, decides the rest one statement at a time.
+
+```sh
+uv run python -m evals                       # every chat once
+uv run python -m evals stuck lesson          # only these
+uv run python -m evals --runs 3              # three times each, to compare with the baseline
+uv run python -m evals --runs 3 --save-baseline
+uv run python -m evals --judge-check         # the judge, on chats marked by hand
+```
+
+Run them before and after a change to `tutor_prompt.py` or `tutor_tools.py`.
+The report puts each check next to `evals/baseline.json`, and says whether the whole moved by more than chance would explain.
+They need a signed-in Claude Code and count towards its usage limits: one round is about 50 short replies, in two minutes or so.
+Read the chats in `evals/results/` before you trust a number; they stay on your computer, and out of Claude Code's history.
+
 ## License
 
 [MIT](LICENSE)
